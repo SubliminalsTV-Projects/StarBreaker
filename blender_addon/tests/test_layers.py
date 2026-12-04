@@ -62,6 +62,7 @@ from starbreaker_addon.runtime.importer.builders import (
     _layered_wear_base_layer,
     _layered_wear_base_palette_fallback,
     _layered_wear_first_diffuse_layer,
+    _layered_wear_texture_is_wear_only,
     _layered_wear_metallic_values,
     _layered_wear_first_non_neutral_tint,
     _layered_wear_uses_neutral_synthetic_palette_base,
@@ -152,6 +153,21 @@ class LayerDetailTests(unittest.TestCase):
         layer_c = types.SimpleNamespace(diffuse_export_path="Data/bar.dds")
         submaterial = types.SimpleNamespace(layer_manifest=[layer_a, layer_b, layer_c])
         self.assertIs(_layered_wear_first_diffuse_layer(submaterial), layer_b)
+
+    def test_layered_wear_first_diffuse_layer_skips_wear_layers(self) -> None:
+        # A base layer without a diffuse map is untextured; the wear layer's map is the worn state.
+        base = types.SimpleNamespace(name="BaseLayer1", diffuse_export_path=None)
+        wear = types.SimpleNamespace(name="WearLayer1", diffuse_export_path="Data/wear.dds")
+        submaterial = types.SimpleNamespace(layer_manifest=[base, wear])
+        self.assertIsNone(_layered_wear_first_diffuse_layer(submaterial))
+
+    def test_layered_wear_texture_is_wear_only(self) -> None:
+        base = types.SimpleNamespace(name="BaseLayer1", diffuse_export_path="Data/base.dds")
+        wear = types.SimpleNamespace(name="WearLayer1", diffuse_export_path="Data/wear.dds")
+        submaterial = types.SimpleNamespace(layer_manifest=[base, wear])
+        self.assertTrue(_layered_wear_texture_is_wear_only(submaterial, "Data/wear.dds"))
+        self.assertFalse(_layered_wear_texture_is_wear_only(submaterial, "Data/base.dds"))
+        self.assertFalse(_layered_wear_texture_is_wear_only(submaterial, "Data/material_slot.dds"))
 
     def test_layered_wear_first_non_neutral_tint_prefers_first_non_white(self) -> None:
         layer_a = types.SimpleNamespace(tint_color=(1.0, 1.0, 1.0))

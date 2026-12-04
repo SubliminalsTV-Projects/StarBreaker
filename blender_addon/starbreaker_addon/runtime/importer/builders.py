@@ -134,10 +134,21 @@ def _layered_wear_base_layer(
 def _layered_wear_first_diffuse_layer(
     submaterial: SubmaterialRecord,
 ) -> LayerManifestEntry | None:
+    # Wear layers are the worn state (LayerBlend BaseLayerN/WearLayerN), never the base art.
     return next(
-        (layer for layer in submaterial.layer_manifest if layer.diffuse_export_path),
+        (
+            layer
+            for layer in submaterial.layer_manifest
+            if layer.diffuse_export_path and not str(getattr(layer, "name", "")).startswith("WearLayer")
+        ),
         None,
     )
+
+
+def _layered_wear_texture_is_wear_only(submaterial: SubmaterialRecord, export_path: str) -> bool:
+    """Whether ``export_path`` is only a wear layer's diffuse map (the worn state)."""
+    owners = [layer for layer in submaterial.layer_manifest if layer.diffuse_export_path == export_path]
+    return bool(owners) and all(str(getattr(layer, "name", "")).startswith("WearLayer") for layer in owners)
 
 
 def _layered_wear_first_non_neutral_tint(
@@ -2314,6 +2325,8 @@ class BuildersMixin:
         base_layer = _layered_wear_base_layer(submaterial)
         neutral_palette_base = _layered_wear_uses_neutral_synthetic_palette_base(base_layer)
         base_color_texture = None if neutral_palette_base else textures["base_color"]
+        if base_color_texture and _layered_wear_texture_is_wear_only(submaterial, base_color_texture):
+            base_color_texture = None
 
         # Base image (primary diffuse).
         base_image_node = self._image_node(
@@ -2458,7 +2471,8 @@ class BuildersMixin:
                 links.new(wear_factor_socket, metallic_mix.inputs[0])
                 links.new(metallic_mix.outputs[0], metallic_target)
             else:
-                metallic_target.default_value = wear_metallic
+                # Unmixed: no wear factor (wearAmt 0, base layer only) or equal layers.
+                metallic_target.default_value = base_metallic
 
         # Roughness (base + wear layer).
         base_roughness_source = self._roughness_group_source_socket(

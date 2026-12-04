@@ -12,6 +12,11 @@ def layer_finish_values(layer):
     return diffuse, specular, metallic
 
 
+def layer_tint_mode(layer):
+    params = getattr(layer, "resolved_material", {}).get("authored_public_params", [])
+    return next((int(float(p["value"])) for p in params if p.get("name") == "TintMode"), 0)
+
+
 def _connect(node, target, value):
     if isinstance(value, (tuple, list)):
         target.default_value = (*value[:3], 1.0)
@@ -43,16 +48,25 @@ def _layer_color(importer, nodes, layer, palette, row):
     diffuse, specular, metallic = layer_finish_values(layer)
     tint = layer.tint_color if layer.tint_color is not None else (1.0, 1.0, 1.0)
     color = _color_mix(nodes, 1.0, diffuse, tint, multiply=True)
+    palette_specular = None
     if layer.palette_channel is not None and palette is not None:
         palette_color = importer._palette_color_socket(nodes, palette, layer.palette_channel.name, x=-1600, y=row)
         color = _color_mix(nodes, 1.0, color, palette_color, multiply=True)
+        # Specular tint, as ApplyPaletteParams: the palette specular replaces the layer's.
+        if layer_tint_mode(layer) & 2:
+            palette_specular = importer._palette_specular_socket(
+                nodes, palette, layer.palette_channel.name, x=-1600, y=row - 110)
     image = importer._image_node(nodes, layer.diffuse_export_path, x=-1400, y=row, is_color=True)
     if image is not None:
         importer._apply_uv_tiling(nodes, image.id_data.links, image,
             layer.uv_tiling if layer.uv_tiling is not None else 1.0, x=-1800, y=row)
         color = _color_mix(nodes, 1.0, color, image.outputs[0], multiply=True)
-    color = _color_mix(nodes, metallic, color, specular)
-    specular_tint = tuple(value / PRINCIPLED_DIELECTRIC_F0 for value in specular)
+    if palette_specular is None:
+        color = _color_mix(nodes, metallic, color, specular)
+        specular_tint = tuple(value / PRINCIPLED_DIELECTRIC_F0 for value in specular)
+    else:
+        color = _color_mix(nodes, metallic, color, palette_specular)
+        specular_tint = _color_mix(nodes, 1.0, palette_specular, (1 / PRINCIPLED_DIELECTRIC_F0,) * 3, multiply=True)
     specular_tint = _color_mix(nodes, metallic, specular_tint, (1.0, 1.0, 1.0))
     return color, specular_tint, metallic
 
@@ -95,5 +109,5 @@ def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_factor, 
         specular = _color_mix(nodes, wear_factor, specular, wear_specular)
         metallic = _float_mix(nodes, wear_factor, metallic, wear_metallic)
     for name, socket in (("Base Color", color), ("Specular Tint", specular), ("Metallic", metallic)):
-        principled.id_data.links.new(socket, principled.inputs[name])
+        _connect(principled, principled.inputs[name], socket)
     return True

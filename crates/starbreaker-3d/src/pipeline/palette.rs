@@ -280,6 +280,11 @@ pub(crate) fn query_tint_palette(db: &Database, record: &Record) -> Option<mtl::
     if let Some(palette) = query_tint_from_path(db, record, base, Some(short_name.clone())) {
         return Some(palette);
     }
+    // Paint variants that override the material carry the palette beside it.
+    let material = "Components[SGeometryResourceParams].Material.Palette.RootRecord.root";
+    if let Some(palette) = query_tint_from_path(db, record, material, Some(short_name.clone())) {
+        return Some(palette);
+    }
 
     // Strategy 2: Find TintPaletteTree record by entity name convention.
     let tpt_si = db.struct_id("TintPaletteTree")?;
@@ -722,6 +727,24 @@ fn load_layer_specular_texture_mean(p4k: &MappedP4k, material: &mtl::SubMaterial
 mod tests {
     use super::*;
     use starbreaker_datacore::query::value::Value;
+
+    #[test]
+    fn palette_under_the_material_override_is_the_entity_palette() {
+        // Paint variants that swap material + palette carry it at SGeometryResourceParams.Material.Palette.
+        let Some(dcb) = crate::test_p4k::read(r"Data\Game2.dcb") else { return };
+        let db = Database::from_bytes(&dcb).expect("Game2.dcb parses");
+        let entity = db.struct_id("EntityClassDefinition").expect("entity struct");
+        let palette_of = |name: &str| {
+            let record = db
+                .records_of_type(entity)
+                .find(|r| db.resolve_string2(r.name_offset).rsplit('.').next() == Some(name))
+                .unwrap_or_else(|| panic!("{name} moved"));
+            query_tint_palette(&db, record)
+        };
+        let a = palette_of("clda_env_heavy_backpack_01_02_01").expect("variant 01 has a palette");
+        let b = palette_of("clda_env_heavy_backpack_01_02_04").expect("variant 04 has a palette");
+        assert_ne!(a.primary, b.primary);
+    }
 
     #[test]
     fn metadata_material_paths_preserve_extension_and_archive_root() {

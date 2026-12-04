@@ -21,11 +21,35 @@ class LayerBlendColorTests(unittest.TestCase):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: image, _apply_uv_tiling=lambda *args, **kwargs: None)
         record = SimpleNamespace(shader_family="LayerBlend_V2", layer_manifest=layers,
             texture_slots=[SimpleNamespace(role="blend_mask", export_path="mask")], public_params={})
-        surface = SimpleNamespace(id_data=image.id_data, inputs={key: object() for key in ("Base Color", "Specular Tint", "Metallic")})
+        surface = SimpleNamespace(id_data=image.id_data,
+            inputs={key: SimpleNamespace(default_value=None) for key in ("Base Color", "Specular Tint", "Metallic")})
         with patch.object(module, "_blend_layers", return_value=((.1,) * 3, (.2,) * 3, 0)) as blend:
             self.assertTrue(module.apply_layer_blend_color(importer, nodes, record, None, .5, surface))
             self.assertEqual(blend.call_args_list[0].args[2], [None, *layers[:3]])
             self.assertEqual(blend.call_args_list[1].args[2], [None, *layers[3:]])
+
+    def test_plain_blend_values_are_set_on_the_surface_not_linked(self):
+        # A material with one base layer and no wear never builds a mix node, so a value stays plain.
+        class Socket:
+            pass
+
+        def link(source, target):
+            if not isinstance(source, Socket):
+                raise TypeError("expected a NodeSocket")
+
+        links = SimpleNamespace(new=link)
+        image = SimpleNamespace(outputs=[Socket()], id_data=SimpleNamespace(links=links))
+        separate = SimpleNamespace(inputs=[Socket()], outputs=[Socket()] * 3, id_data=image.id_data)
+        nodes = SimpleNamespace(new=lambda kind: separate)
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: image, _apply_uv_tiling=lambda *args, **kwargs: None)
+        record = SimpleNamespace(shader_family="LayerBlend_V2", layer_manifest=[SimpleNamespace(name="BaseLayer4")],
+            texture_slots=[SimpleNamespace(role="blend_mask", export_path="mask")], public_params={})
+        surface = SimpleNamespace(id_data=image.id_data,
+            inputs={key: SimpleNamespace(default_value=None) for key in ("Base Color", "Specular Tint", "Metallic")})
+        with patch.object(module, "_blend_layers", return_value=((.1, .2, .3), (.4, .5, .6), .7)):
+            self.assertTrue(module.apply_layer_blend_color(importer, nodes, record, None, None, surface))
+        self.assertEqual(surface.inputs["Metallic"].default_value, .7)
+        self.assertEqual(surface.inputs["Base Color"].default_value, (.1, .2, .3, 1.0))
 
     def test_omitted_layer_preserves_remaining_mask_positions(self):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
@@ -57,6 +81,20 @@ class LayerBlendColorTests(unittest.TestCase):
         layer.palette_channel = None
         color, _, _ = module._layer_color(importer, None, layer, palette, 0)
         self.assertEqual(color, (.533, .533, .533))
+
+    def test_palette_specular_replaces_layer_specular_only_when_tint_mode_tints_specular(self):
+        # paletteLib ApplyPaletteParams: tintSpecular swaps the layer specular for the palette's.
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None,
+            _palette_color_socket=lambda nodes, palette, channel, **kwargs: (.1, .2, .3),
+            _palette_specular_socket=lambda nodes, palette, channel, **kwargs: (.6, .4, .2))
+        layer = SimpleNamespace(layer_snapshot={"diffuse": [1, 1, 1], "specular": [.5] * 3, "metallic": 1.0},
+            resolved_material={"authored_public_params": [{"name": "TintMode", "value": "2"}]},
+            tint_color=None, palette_channel=SimpleNamespace(name="primary"), diffuse_export_path=None)
+        color, _, _ = module._layer_color(importer, None, layer, {}, 0)
+        self.assertEqual(color, (.6, .4, .2))
+        layer.resolved_material = {"authored_public_params": [{"name": "TintMode", "value": "1"}]}
+        color, _, _ = module._layer_color(importer, None, layer, {}, 0)
+        self.assertEqual(color, (.5, .5, .5))
 
     def test_each_blend_channel_preserves_its_layer_color_and_reflection(self):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
