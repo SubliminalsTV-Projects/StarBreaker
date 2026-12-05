@@ -164,10 +164,8 @@ class PaletteMixin:
         if channel_name is None:
             return
 
-        self._set_socket_default(
-            _input_socket(group_node, "Palette Glossiness"),
-            palette_finish_glossiness_factor(palette, channel_name) or 0.0,
-        )
+        gloss = palette_finish_glossiness_factor(palette, channel_name)
+        self._set_socket_default(_input_socket(group_node, "Palette Glossiness"), 1.0 if gloss is None else gloss)
         self._set_socket_default(
             _input_socket(group_node, "Palette Specular"),
             _mean_triplet(palette_finish_specular(palette, channel_name)) or 0.0,

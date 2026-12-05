@@ -107,7 +107,7 @@ SCRIPT = textwrap.dedent(
         return material(build)
     gloss = []
     for rough, b, strength in {gloss_cases!r}:
-        got = surface({{"Roughness Source": rough, "Palette Glossiness": 0.0,
+        got = surface({{"Roughness Source": rough, "Palette Glossiness": 1.0,
                         "Detail Gloss Mask": b, "Detail Gloss Strength": strength}}, "Roughness", False)
         s = detail_utils.detail_smoothness(1.0 - rough, b, strength)
         want = 1.0 - s

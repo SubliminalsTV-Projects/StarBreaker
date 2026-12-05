@@ -23,6 +23,8 @@ BLENDER = Path(os.environ.get("BLENDER_BIN", r"C:\Program Files\Blender Foundati
 
 SMOOTHNESS_CASES = [0.0, 0.3, 0.66, 1.0]
 STORED_ROUGHNESS_CASES = [0.2, 0.5, 0.9]
+# (roughness source, palette gloss): paletteLib ApplyPaletteParams multiplies the smoothness by the palette gloss
+PALETTE_CASES = [(0.4, 0.5), (0.34, 0.74), (0.8, 1.0), (0.0, 0.2)]
 
 SCRIPT = textwrap.dedent(
     """
@@ -94,7 +96,18 @@ SCRIPT = textwrap.dedent(
             return node
         green = emit(lambda nt: importer._metallic_roughness_green_socket(nt.nodes, path, x=0, y=0))
         stored.append([green, emit(lambda nt: r * r)])
-    print("SB_RESULT", json.dumps({{"ddna": ddna, "stored": stored}}))
+    surface = importer._ensure_runtime_layer_surface_group()
+    palette = []
+    for rough, gloss in {palette_cases!r}:
+        def build(nt):
+            g = nt.nodes.new("ShaderNodeGroup")
+            g.node_tree = surface
+            g.inputs["Roughness Source"].default_value = rough
+            g.inputs["Palette Glossiness"].default_value = gloss
+            g.inputs["Detail Gloss Strength"].default_value = 0.0
+            return g.outputs["Roughness"]
+        palette.append([emit(build), emit(lambda nt: 1.0 - (1.0 - rough) * gloss)])
+    print("SB_RESULT", json.dumps({{"ddna": ddna, "stored": stored, "palette": palette}}))
     """
 )
 
@@ -109,7 +122,8 @@ class EngineRoughnessTests(unittest.TestCase):
             script = Path(tmp) / "rough.py"
             script.write_text(
                 SCRIPT.format(
-                    addon=str(ADDON_ROOT), smoothness_cases=SMOOTHNESS_CASES, stored_cases=STORED_ROUGHNESS_CASES
+                    addon=str(ADDON_ROOT), smoothness_cases=SMOOTHNESS_CASES, stored_cases=STORED_ROUGHNESS_CASES,
+                    palette_cases=PALETTE_CASES,
                 ),
                 encoding="utf-8",
             )
@@ -129,6 +143,10 @@ class EngineRoughnessTests(unittest.TestCase):
     def test_stored_roughness_texture_decodes_to_its_square(self) -> None:
         for r, (value, expected) in zip(STORED_ROUGHNESS_CASES, self.result["stored"]):
             self.assertAlmostEqual(value, expected, places=3, msg=f"stored={r}")
+
+    def test_palette_gloss_multiplies_smoothness(self) -> None:
+        for case, (value, expected) in zip(PALETTE_CASES, self.result["palette"]):
+            self.assertAlmostEqual(value, expected, places=3, msg=f"case={case}")
 
 
 if __name__ == "__main__":

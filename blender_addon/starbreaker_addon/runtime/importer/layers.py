@@ -273,7 +273,7 @@ class LayersMixin:
         self._set_socket_default(_input_socket(group_node, "Roughness Source"), 0.45)
         self._set_socket_default(
             _input_socket(group_node, "Palette Glossiness"),
-            palette_glossiness if palette_glossiness is not None else 0.0,
+            palette_glossiness if palette_glossiness is not None else 1.0,
         )
         self._set_socket_default(_input_socket(group_node, "Specular Value"), specular_value)
         self._set_socket_default(

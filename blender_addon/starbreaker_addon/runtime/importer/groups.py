@@ -154,7 +154,7 @@ class GroupsMixin:
     def _ensure_runtime_layer_surface_group(self) -> bpy.types.ShaderNodeTree:
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Runtime LayerSurface",
-            "layer_surface_v10",
+            "layer_surface_v11",
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
@@ -163,7 +163,7 @@ class GroupsMixin:
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
             "StarBreaker Runtime LayerSurface",
-            signature="layer_surface_v10",
+            signature="layer_surface_v11",
             inputs=[
                 ("Base Color", "NodeSocketColor"),
                 ("Base Alpha", "NodeSocketFloat"),
@@ -193,7 +193,7 @@ class GroupsMixin:
                 ("Metallic", "NodeSocketFloat"),
             ],
         )
-        if group_tree.get("starbreaker_runtime_built_signature") == "layer_surface_v10":
+        if group_tree.get("starbreaker_runtime_built_signature") == "layer_surface_v11":
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
@@ -239,18 +239,27 @@ class GroupsMixin:
         links.new(palette_mix.outputs[0], final_color.inputs[1])
         links.new(detail_mix.outputs[0], final_color.inputs[2])
 
-        palette_roughness = nodes.new("ShaderNodeGroup")
-        palette_roughness.node_tree = self._ensure_runtime_ddna_roughness_group()
-        _refresh_group_node_sockets(palette_roughness)
-        palette_roughness.location = (-520, -300)
-        palette_roughness.label = "StarBreaker Palette Roughness"
-        links.new(_output_socket(group_input, "Palette Glossiness"), palette_roughness.inputs["Smoothness"])
+        # paletteLib ApplyPaletteParams: Smoothness *= layerGloss * paletteGloss (1 = no palette)
+        _set_group_input_default(group_input, "Palette Glossiness", 1.0)
+        source_smoothness = nodes.new("ShaderNodeMath")
+        source_smoothness.location = (-520, -300)
+        source_smoothness.operation = "SUBTRACT"
+        source_smoothness.use_clamp = True
+        source_smoothness.inputs[0].default_value = 1.0
+        links.new(_output_socket(group_input, "Roughness Source"), source_smoothness.inputs[1])
+
+        palette_smoothness = nodes.new("ShaderNodeMath")
+        palette_smoothness.location = (-320, -300)
+        palette_smoothness.operation = "MULTIPLY"
+        palette_smoothness.use_clamp = True
+        links.new(source_smoothness.outputs[0], palette_smoothness.inputs[0])
+        links.new(_output_socket(group_input, "Palette Glossiness"), palette_smoothness.inputs[1])
 
         palette_scaled_roughness = nodes.new("ShaderNodeMath")
         palette_scaled_roughness.location = (-120, -300)
-        palette_scaled_roughness.operation = "MULTIPLY"
-        links.new(_output_socket(group_input, "Roughness Source"), palette_scaled_roughness.inputs[0])
-        links.new(palette_roughness.outputs["Roughness"], palette_scaled_roughness.inputs[1])
+        palette_scaled_roughness.operation = "SUBTRACT"
+        palette_scaled_roughness.inputs[0].default_value = 1.0
+        links.new(palette_smoothness.outputs[0], palette_scaled_roughness.inputs[1])
 
         # Detail gloss, as LayerAttribs_DetailOverlay (smoothness space).
         roughness = build_detail_gloss_roughness(nodes, links, group_input, palette_scaled_roughness.outputs[0])
@@ -292,7 +301,7 @@ class GroupsMixin:
         links.new(specular.outputs[0], group_output.inputs["Specular"])
         links.new(_output_socket(normal_map, "Normal"), group_output.inputs["Normal"])
         links.new(_output_socket(group_input, "Metallic"), group_output.inputs["Metallic"])
-        group_tree["starbreaker_runtime_built_signature"] = "layer_surface_v10"
+        group_tree["starbreaker_runtime_built_signature"] = "layer_surface_v11"
         return group_tree
 
     def _ensure_runtime_hard_surface_group(self) -> bpy.types.ShaderNodeTree:
