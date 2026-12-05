@@ -44,6 +44,7 @@ from ..record_utils import (
     _resolved_submaterial_palette_color,
     _submaterial_texture_reference,
 )
+from .layer_blend_color import layer_specular_tint
 from .types import LayerSurfaceSockets, SocketRef, StencilOverlaySockets
 
 
@@ -103,6 +104,15 @@ def _manifest_layer_tint(layer: LayerManifestEntry) -> tuple[float, float, float
         return layer.tint_color
     tint = layer.tint_color or (1.0, 1.0, 1.0)
     return tuple(round(float(t) * float(d), 6) for t, d in zip(tint, diffuse))
+
+
+def _manifest_layer_specular(layer: LayerManifestEntry) -> tuple[float, float, float] | None:
+    # a metal's reflectance takes its layer tint (see layer_specular_tint)
+    specular = _layer_snapshot_triplet(layer, "specular")
+    tint = layer_specular_tint(layer)
+    if specular is None or tint is None:
+        return specular
+    return tuple(round(float(s) * float(t), 6) for s, t in zip(specular, tint))
 
 
 class LayersMixin:
@@ -167,7 +177,7 @@ class LayersMixin:
             layer.palette_channel.name if layer.palette_channel is not None else None
         )
         metallic_value = _layer_snapshot_float(layer, "metallic")
-        specular_color = _layer_snapshot_triplet(layer, "specular")
+        specular_color = _manifest_layer_specular(layer)
         # Palette-routed dielectric layers should source their F0 from the palette
         # finish, not from authored layer sentinels like (1,1,1).
         specular_value = (

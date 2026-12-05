@@ -17,6 +17,21 @@ def layer_tint_mode(layer):
     return next((int(float(p["value"])) for p in params if p.get("name") == "TintMode"), 0)
 
 
+def layer_specular_tint(layer):
+    """The tint a metal layer's reflectance takes, or None.
+
+    A LayerBlend metal's colour is its specular (its diffuse is near black), and with no palette
+    ``LayerAttribs_ApplyTints`` multiplies the reflectance by the layer's specular tint. TintMode 1
+    ("Diffuse only") leaves the reflectance alone; a palette channel brings its own specular.
+    """
+    tint = getattr(layer, "tint_color", None)
+    if tint is None or getattr(layer, "palette_channel", None) is not None or layer_tint_mode(layer) == 1:
+        return None
+    if float((getattr(layer, "layer_snapshot", None) or {}).get("metallic") or 0.0) <= 0.5:
+        return None
+    return tuple(float(c) for c in tint[:3])
+
+
 def _connect(node, target, value):
     if isinstance(value, (tuple, list)):
         target.default_value = (*value[:3], 1.0)
@@ -46,6 +61,9 @@ def _float_mix(nodes, factor, first, second):
 
 def _layer_color(importer, nodes, layer, palette, row):
     diffuse, specular, metallic = layer_finish_values(layer)
+    specular_layer_tint = layer_specular_tint(layer)
+    if specular_layer_tint is not None:
+        specular = tuple(s * t for s, t in zip(specular, specular_layer_tint))
     tint = layer.tint_color if layer.tint_color is not None else (1.0, 1.0, 1.0)
     color = _color_mix(nodes, 1.0, diffuse, tint, multiply=True)
     palette_specular = None

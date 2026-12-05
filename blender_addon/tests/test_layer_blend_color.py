@@ -136,6 +136,17 @@ class LayerBlendColorTests(unittest.TestCase):
         self.assertEqual(specular, (.04, .04, .04))
         self.assertEqual(metallic, 0)
 
+    def test_metal_reflectance_takes_the_layer_tint(self):
+        def layer(metallic, mode, channel=None, tint=(.5, .25, 1.0)):
+            return SimpleNamespace(tint_color=tint, palette_channel=channel, layer_snapshot={"metallic": metallic},
+                resolved_material={"authored_public_params": [{"name": "TintMode", "value": str(mode)}]})
+        self.assertEqual(module.layer_specular_tint(layer(1.0, 2)), (.5, .25, 1.0))
+        self.assertEqual(module.layer_specular_tint(layer(1.0, 0)), (.5, .25, 1.0))
+        self.assertIsNone(module.layer_specular_tint(layer(1.0, 1)))                      # diffuse only
+        self.assertIsNone(module.layer_specular_tint(layer(0.0, 2)))                      # dielectric
+        self.assertIsNone(module.layer_specular_tint(layer(1.0, 2, channel=object())))    # palette brings its own
+        self.assertIsNone(module.layer_specular_tint(layer(1.0, 2, tint=None)))
+
 
 if __name__ == "__main__":
     unittest.main()
