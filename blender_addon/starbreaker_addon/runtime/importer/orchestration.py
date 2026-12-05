@@ -668,12 +668,31 @@ class OrchestrationMixin:
             self.slot_mapping_cache[data_pointer] = slot_mapping
         target_submaterials_by_name = self._submaterials_by_unique_name(sidecar_path, sidecar)
         target_submaterials_by_name_all = self._submaterials_by_name_all(sidecar_path, sidecar)
+        # A paint variant's material keeps the submaterial order (the engine picks
+        # submaterials by index) but may rename them. A name the variant lacks is
+        # resolved in the material the mesh was imported with, which gives its index;
+        # the remap below carries that index over. Slot position is not the index:
+        # meshes keep only the slots they use.
+        source_path = _slot_mapping_source_sidecar_path(obj, sidecar_path)
+        source = self.package.load_material_sidecar(source_path) if source_path != sidecar_path else None
+        source_by_name = self._submaterials_by_unique_name(source_path, source) if source is not None else {}
+
+        def _match(name: str, position: int):
+            matched = target_submaterials_by_name.get(name)
+            if matched is None:
+                candidates = target_submaterials_by_name_all.get(name)
+                if candidates:
+                    matched = min(candidates, key=lambda item: abs(item.index - position))
+            if matched is None:
+                matched = source_by_name.get(name)
+            return matched
+
         if slot_mapping is None:
             slot_names = _slot_names_for_object(obj)
             if slot_names is not None:
                 slot_mapping = _slot_mapping_from_slot_names(
                     slot_names,
-                    target_submaterials_by_name,
+                    {**source_by_name, **target_submaterials_by_name},
                     target_submaterials_by_name_all,
                 )
         if slot_mapping is None:
@@ -688,14 +707,7 @@ class OrchestrationMixin:
                     if canonical_slot_name is None:
                         inferred_slot_mapping.append(None)
                         continue
-                    matched_submaterial = target_submaterials_by_name.get(canonical_slot_name)
-                    if matched_submaterial is None:
-                        candidates = target_submaterials_by_name_all.get(canonical_slot_name)
-                        if candidates:
-                            matched_submaterial = min(
-                                candidates,
-                                key=lambda item: abs(item.index - len(inferred_slot_mapping)),
-                            )
+                    matched_submaterial = _match(canonical_slot_name, len(inferred_slot_mapping))
                     if matched_submaterial is None:
                         inferred_slot_mapping.append(None)
                         continue
@@ -715,14 +727,7 @@ class OrchestrationMixin:
                 if canonical_slot_name is None:
                     inferred_slot_mapping.append(None)
                     continue
-                matched_submaterial = target_submaterials_by_name.get(canonical_slot_name)
-                if matched_submaterial is None:
-                    candidates = target_submaterials_by_name_all.get(canonical_slot_name)
-                    if candidates:
-                        matched_submaterial = min(
-                            candidates,
-                            key=lambda item: abs(item.index - slot_index),
-                        )
+                matched_submaterial = _match(canonical_slot_name, slot_index)
                 if matched_submaterial is None:
                     inferred_slot_mapping.append(None)
                     continue

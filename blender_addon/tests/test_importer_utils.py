@@ -318,6 +318,35 @@ class TestSubmaterialsByName(unittest.TestCase):
         )
         self.assertEqual(mapping, [1, 2, 3, 17])
 
+    def test_paint_variant_renamed_slots_keep_their_submaterial_index(self) -> None:
+        # Arclight green_01 keeps the base material's submaterial order but renames
+        # submaterials; the mesh keeps only the slots it uses, so slot 3 is index 5.
+        base = _make_sidecar((0, "POM"), (1, "DECALS"), (2, "I_glow"), (4, "display_mat"),
+            (5, "H_plastic_02_B"), (6, "H_paint_01_A"))
+        variant = _make_sidecar((0, "POM"), (1, "DECALS"), (2, "I_glow"), (4, "I_DisplayScreen_A"),
+            (5, "plastic_01_B"), (6, "paint_01_A"))
+        slot_names = [
+            "lpst_fps_klwe_arclight_mat_mtl_POM_00",
+            "lpst_fps_klwe_arclight_mat_mtl_DECALS_01",
+            "lpst_fps_klwe_arclight_mat_mtl_I_glow_02",
+            "lpst_fps_klwe_arclight_mat_mtl_H_plastic_02_B_05",
+            "lpst_fps_klwe_arclight_mat_mtl_H_paint_01_A_06",
+        ]
+        variant_by_name = _unique_submaterials_by_name(variant)
+        mapping = _slot_mapping_from_slot_names(
+            slot_names,
+            {**_unique_submaterials_by_name(base), **variant_by_name},
+            _submaterials_by_name(variant),
+        )
+        self.assertEqual(mapping, [0, 1, 2, 5, 6])
+        variant_by_index = {sub.index: sub for sub in variant.submaterials}
+        base_by_index = {sub.index: sub for sub in base.submaterials}
+        names = [
+            _remapped_submaterial_for_slot(base_by_index.get(i), i, variant_by_index, variant_by_name).submaterial_name
+            for i in mapping
+        ]
+        self.assertEqual(names, ["POM", "DECALS", "I_glow", "plastic_01_B", "paint_01_A"])
+
     def test_clear_template_material_bindings_preserves_native_blend_slot_names(self) -> None:
         obj = _FakeMeshObject(
             [
