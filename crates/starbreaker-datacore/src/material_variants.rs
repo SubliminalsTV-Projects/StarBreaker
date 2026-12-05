@@ -108,6 +108,13 @@ pub fn material_node(db: &Database, record: &Record) -> Option<MaterialNode> {
         .next()
 }
 
+/// The material an entity record names on its `SGeometryResourceParams`
+/// component (the `Material` node beside `Geometry`, resolved with no tags).
+/// It overrides the material its geometry names.
+pub fn entity_material(db: &Database, record: &Record) -> Option<String> {
+    material_node(db, record)?.resolve(&[]).map(str::to_owned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

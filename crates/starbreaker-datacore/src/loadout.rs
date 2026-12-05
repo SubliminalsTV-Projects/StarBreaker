@@ -135,7 +135,7 @@ impl<'a> EntityIndex<'a> {
             ),
             None => (None, None),
         };
-        (geom, mtl)
+        (geom, crate::material_variants::entity_material(self.db, record).or(mtl))
     }
 
     /// Query SubGeometry variants from an entity's SGeometryResourceParams.
@@ -813,6 +813,12 @@ fn extract_material_from_value(entity_val: &Value) -> Option<String> {
         if let Value::Object { type_name, .. } = comp
             && *type_name == "SGeometryResourceParams"
         {
+            // The component's own Material node overrides the geometry's.
+            if let Some(path) = get_object_field(comp, "Material")
+                .and_then(|node| crate::material_variants::MaterialNode::from_value(node).resolve(&[]).map(str::to_owned))
+            {
+                return Some(path);
+            }
             let geom = get_object_field(comp, "Geometry")?;
             let geom2 = get_object_field(geom, "Geometry")?;
             let mat = get_object_field(geom2, "Material")?;
