@@ -22,7 +22,7 @@ from typing import Any
 
 import bpy
 from .layer_blend_gloss import build_layer_blend_roughness
-from .layer_blend_color import apply_layer_blend_color, layer_specular_tint
+from .layer_blend_color import apply_layer_blend_color
 from .layer_blend_iridescence import apply_layer_blend_iridescence
 from .layer_blend_ao import apply_layer_blend_ao
 from .layer_blend_decals import apply_layer_blend_decals
@@ -238,9 +238,6 @@ def _layered_wear_base_palette_fallback(
         metallic = _layer_snapshot_float(base_layer, "metallic")
         specular = _triplet_from_any(getattr(base_layer, "layer_snapshot", {}).get("specular"))
         if metallic > 0.5 and specular is not None:
-            specular_tint = layer_specular_tint(base_layer)
-            if specular_tint is not None:
-                specular = tuple(s * t for s, t in zip(specular, specular_tint))
             return tuple(_clamp_unit_float(channel) for channel in specular)
 
     fallback_tint = (

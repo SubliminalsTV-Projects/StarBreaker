@@ -133,6 +133,14 @@ class LayerBlendColorTests(unittest.TestCase):
             tint_color=None, palette_channel=None, diffuse_export_path=None)
         self.assertEqual(module._layer_color(importer, None, layer, None, 0), ((.8, .5, .2), (1, 1, 1), 1))
 
+    def test_metal_reflectance_does_not_take_the_layer_tint(self):
+        # R11 multiplied a tinted metal's reflectance by its layer tint; Sub judged every render worse with it.
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
+        layer = SimpleNamespace(layer_snapshot={"diffuse": [0] * 3, "specular": [.8, .5, .2], "metallic": 1},
+            tint_color=(.5, .25, 1.0), palette_channel=None, diffuse_export_path=None,
+            resolved_material={"authored_public_params": [{"name": "TintMode", "value": "2"}]})
+        self.assertEqual(module._layer_color(importer, None, layer, None, 0), ((.8, .5, .2), (1, 1, 1), 1))
+
     def test_bronze_keeps_colored_reflections_without_name_heuristics(self):
         layer = SimpleNamespace(layer_snapshot={"diffuse": [.147] * 3, "specular": [.2705, .1912, .0931], "metallic": 0})
         diffuse, specular, metallic = module.layer_finish_values(layer)
@@ -155,17 +163,6 @@ class LayerBlendColorTests(unittest.TestCase):
         self.assertEqual(diffuse, (1, 1, 1))
         self.assertEqual(specular, (.04, .04, .04))
         self.assertEqual(metallic, 0)
-
-    def test_metal_reflectance_takes_the_layer_tint(self):
-        def layer(metallic, mode, channel=None, tint=(.5, .25, 1.0)):
-            return SimpleNamespace(tint_color=tint, palette_channel=channel, layer_snapshot={"metallic": metallic},
-                resolved_material={"authored_public_params": [{"name": "TintMode", "value": str(mode)}]})
-        self.assertEqual(module.layer_specular_tint(layer(1.0, 2)), (.5, .25, 1.0))
-        self.assertEqual(module.layer_specular_tint(layer(1.0, 0)), (.5, .25, 1.0))
-        self.assertIsNone(module.layer_specular_tint(layer(1.0, 1)))                      # diffuse only
-        self.assertIsNone(module.layer_specular_tint(layer(0.0, 2)))                      # dielectric
-        self.assertIsNone(module.layer_specular_tint(layer(1.0, 2, channel=object())))    # palette brings its own
-        self.assertIsNone(module.layer_specular_tint(layer(1.0, 2, tint=None)))
 
 
 if __name__ == "__main__":
