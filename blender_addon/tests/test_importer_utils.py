@@ -77,6 +77,8 @@ from starbreaker_addon.runtime.importer.utils import (
     _managed_material_runtime_graph_is_sane,
     _remapped_submaterial_for_slot,
     _slot_mapping_from_slot_names,
+    _slot_material_origin,
+    _submaterial_at_slot_position,
     _submaterials_by_name,
     _unique_submaterials_by_name,
 )
@@ -365,6 +367,39 @@ class TestSubmaterialsByName(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# Tests for _slot_material_origin / _submaterial_at_slot_position
+# ---------------------------------------------------------------------------
+
+class TestSlotMaterialPosition(unittest.TestCase):
+    def test_origin_is_material_stem_and_position(self) -> None:
+        self.assertEqual(
+            _slot_material_origin("esnp_fps_lbco_atzkav_mtl_bare_metal_01_015"),
+            ("esnp_fps_lbco_atzkav", 15),
+        )
+        self.assertEqual(
+            _slot_material_origin("esnp_fps_lbco_atzkav_mtl_bare_metal_01_02.001"),
+            ("esnp_fps_lbco_atzkav", 2),
+        )
+
+    def test_origin_needs_the_slot_name_pattern(self) -> None:
+        self.assertIsNone(_slot_material_origin("bare_metal_01"))
+        self.assertIsNone(_slot_material_origin("atzkav_mtl_bare_metal_01_15"))
+        self.assertIsNone(_slot_material_origin("_mtl_bare_metal_01_02"))
+
+    def test_duplicate_names_resolve_by_position(self) -> None:
+        # Atzkav: two submaterials named "bare_metal_01"; the name alone finds the first.
+        sidecar = _make_sidecar((1, "bare_metal_01"), (3, "paint_01"), (15, "bare_metal_01"))
+        first = _submaterial_at_slot_position(sidecar.submaterials, "esnp_fps_lbco_atzkav_mtl_bare_metal_01_00")
+        second = _submaterial_at_slot_position(sidecar.submaterials, "esnp_fps_lbco_atzkav_mtl_bare_metal_01_02")
+        self.assertEqual((first.index, second.index), (1, 15))
+
+    def test_position_must_carry_the_slot_name(self) -> None:
+        sidecar = _make_sidecar((1, "bare_metal_01"), (3, "paint_01"))
+        self.assertIsNone(_submaterial_at_slot_position(sidecar.submaterials, "atzkav_mtl_bare_metal_01_01"))
+        self.assertIsNone(_submaterial_at_slot_position(sidecar.submaterials, "atzkav_mtl_bare_metal_01_05"))
+
+
+# ---------------------------------------------------------------------------
 # Tests for _unique_submaterials_by_name
 # ---------------------------------------------------------------------------
 
@@ -403,13 +438,21 @@ class TestRemappedSubmaterialForSlot(unittest.TestCase):
     ) -> SubmaterialRecord | None:
         return _remapped_submaterial_for_slot(source, fallback, by_index, by_name, by_name_all)
 
-    def test_unique_name_match_takes_priority_over_index(self) -> None:
+    def test_index_takes_priority_over_a_name_at_another_index(self) -> None:
+        # The engine binds by index. Atzkav "Igniter" keeps the base order but its
+        # index 15 is "bare_metal_02" while "bare_metal_01" sits at index 14.
+        source = _make_submaterial(15, "bare_metal_01")
+        target_14 = _make_submaterial(14, "bare_metal_01")
+        target_15 = _make_submaterial(15, "bare_metal_02")
+        by_index = {14: target_14, 15: target_15}
+        by_name = {"bare_metal_01": target_14, "bare_metal_02": target_15}
+        result = self._slot(source, 15, by_index, by_name)
+        self.assertIs(result, target_15)
+
+    def test_name_match_used_when_index_is_missing(self) -> None:
         source = _make_submaterial(0, "glass")
-        target_0 = _make_submaterial(0, "metal")
         target_1 = _make_submaterial(1, "glass")
-        by_index = {0: target_0, 1: target_1}
-        by_name = {"glass": target_1}
-        result = self._slot(source, 0, by_index, by_name)
+        result = self._slot(source, 0, {1: target_1}, {"glass": target_1})
         self.assertIs(result, target_1)
 
     def test_falls_back_to_index_when_name_absent(self) -> None:

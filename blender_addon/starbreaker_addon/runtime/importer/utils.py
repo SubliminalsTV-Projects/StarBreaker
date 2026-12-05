@@ -234,6 +234,40 @@ def _palette_group_name(package_name: str, palette_scope: str) -> str:
     return f"StarBreaker Palette {package_name} {_safe_identifier(palette_scope)}"
 
 
+def _slot_material_origin(name: str) -> tuple[str, int] | None:
+    """The material stem and submaterial position a blend-assembly slot name carries.
+
+    Slots are named ``<stem>_mtl_<submaterial>_0<position>``: ``stem`` is the material the
+    mesh was assembled with and ``position`` the submaterial's place in its sidecar. Unlike
+    the name, the position is unique (a material may hold two submaterials of one name).
+    """
+    if len(name) > 4 and name[-4] == "." and name[-3:].isdigit():
+        name = name[:-4]
+    if "_mtl_" not in name:
+        return None
+    stem, material_name = name.rsplit("_mtl_", 1)
+    _name, separator, suffix = material_name.rpartition("_")
+    if not stem or not separator or len(suffix) < 2 or suffix[0] != "0" or not suffix.isdigit():
+        return None
+    return stem, int(suffix[1:])
+
+
+def _submaterial_at_slot_position(submaterials, slot_material_name: str):
+    """The sidecar record a slot was assembled from, found by its position.
+
+    ``submaterials`` must be the sidecar of the slot's own material. The record must also
+    carry the slot's name, so a mismatched sidecar never matches. Its ``index`` is the
+    engine's submaterial index.
+    """
+    origin = _slot_material_origin(slot_material_name)
+    if origin is None or not 0 <= origin[1] < len(submaterials):
+        return None
+    record = submaterials[origin[1]]
+    if record.submaterial_name.strip() != _canonical_source_name(slot_material_name):
+        return None
+    return record
+
+
 def _canonical_source_name(name: str) -> str:
     if len(name) > 4 and name[-4] == "." and name[-3:].isdigit():
         name = name[:-4]
@@ -560,6 +594,12 @@ def _remapped_submaterial_for_slot(
     target_submaterials_by_name: dict[str, SubmaterialRecord],
     target_submaterials_by_name_all: dict[str, list[SubmaterialRecord]] | None = None,
 ) -> SubmaterialRecord | None:
+    # The engine binds a mesh to a submaterial by INDEX, and a paint variant keeps the
+    # order while its names may differ (a variant can rename stale base names, so the
+    # same name sits one index over). The name is only a fallback for a missing index.
+    by_index = target_submaterials_by_index.get(fallback_index)
+    if by_index is not None:
+        return by_index
     if source_submaterial is not None:
         source_name = source_submaterial.submaterial_name.strip()
         if source_name:
@@ -570,7 +610,7 @@ def _remapped_submaterial_for_slot(
                 candidates = target_submaterials_by_name_all.get(source_name)
                 if candidates:
                     return min(candidates, key=lambda item: abs(item.index - fallback_index))
-    return target_submaterials_by_index.get(fallback_index)
+    return None
 
 
 def _imported_slot_mapping_from_materials(materials: Any) -> list[int | None] | None:

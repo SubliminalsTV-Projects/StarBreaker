@@ -139,6 +139,8 @@ def _load_orchestration() -> types.ModuleType:
     utils_stub._slot_mapping_for_object = lambda *args, **kwargs: None
     utils_stub._slot_mapping_source_sidecar_path = lambda *args, **kwargs: None
     utils_stub._slot_names_for_object = lambda *args, **kwargs: None
+    utils_stub._slot_material_origin = lambda *args, **kwargs: None
+    utils_stub._submaterial_at_slot_position = lambda *args, **kwargs: None
     utils_stub._should_neutralize_axis_root = lambda *args, **kwargs: False
     utils_stub._unique_submaterials_by_name = lambda *args, **kwargs: []
     sys.modules["sb_scene_test_runtime.importer.utils"] = utils_stub
@@ -206,6 +208,23 @@ class InstantiateSceneInstanceTests(unittest.TestCase):
         self.assertEqual(anchor.matrix_basis, ("converted", record.local_transform_sc))
         self.assertEqual(clones, [anchor])
         self.assertEqual(linked, [anchor])
+
+    def test_scene_material_sidecars_are_read_from_scene_json(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            scene = Path(tmp) / "scene.json"
+            scene.write_text(
+                '{"root": {"material_sidecar": "Data/a/atzkav_TEX0.materials.json"},'
+                ' "children": [{"material_sidecar" : "Data/a/atzkav_sunset01_TEX0.materials.json"}]}',
+                encoding="utf-8",
+            )
+            paths = self.orchestration._scene_material_sidecar_paths(scene)
+            missing = self.orchestration._scene_material_sidecar_paths(Path(tmp) / "absent.json")
+        self.assertEqual(paths, {
+            "Data/a/atzkav_TEX0.materials.json",
+            "Data/a/atzkav_sunset01_TEX0.materials.json",
+        })
+        self.assertEqual(missing, set())
 
     def test_gltf_transform_basis_uses_direct_matrix_payload(self) -> None:
         linked: list[object] = []

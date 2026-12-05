@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import uuid
 
 from .entity_lights import import_entity_lights
@@ -22,6 +23,17 @@ from typing import Any, Callable
 import bpy
 import mathutils
 from .layer_blend_decals import prepare_decal_coordinates
+
+_MATERIAL_SIDECAR_SUFFIX = re.compile(r"_TEX\d+\.materials\.json$", re.IGNORECASE)
+
+
+def _scene_material_sidecar_paths(scene_path: Path) -> set[str]:
+    """Every material sidecar a package's scene.json names."""
+    try:
+        text = Path(scene_path).read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    return set(re.findall(r'"material_sidecar"\s*:\s*"([^"]+)"', text))
 
 from ..constants import (
     DECAL_OFFSET_MODIFIER_NAME,
@@ -83,6 +95,8 @@ from .utils import (
     _scene_position_to_blender,
     _slot_mapping_from_slot_names,
     _slot_mapping_for_object,
+    _slot_material_origin,
+    _submaterial_at_slot_position,
     _slot_mapping_source_sidecar_path,
     _slot_names_for_object,
     _should_neutralize_axis_root,
@@ -229,6 +243,18 @@ class OrchestrationMixin:
         indexed = {submaterial.index: submaterial for submaterial in sidecar.submaterials}
         self.sidecar_submaterials_by_index[cache_key] = indexed
         return indexed
+
+    def _sidecar_for_material_stem(self, stem: str) -> MaterialSidecar | None:
+        """The package's sidecar for a material, by the material's file stem."""
+        index = self.__dict__.get("_sidecar_stem_index")
+        if index is None:
+            index = {}
+            for instance_sidecar in _scene_material_sidecar_paths(self.package.scene_path):
+                key = _MATERIAL_SIDECAR_SUFFIX.sub("", Path(instance_sidecar).name).lower()
+                index.setdefault(key, instance_sidecar)
+            self.__dict__["_sidecar_stem_index"] = index
+        path = index.get(stem.lower())
+        return self.package.load_material_sidecar(path) if path else None
 
     def _submaterials_by_unique_name(self, sidecar_path: str, sidecar: MaterialSidecar) -> dict[str, SubmaterialRecord]:
         cache_key = sidecar_path or _canonical_material_sidecar_path(sidecar_path, sidecar)
@@ -677,7 +703,16 @@ class OrchestrationMixin:
         source = self.package.load_material_sidecar(source_path) if source_path != sidecar_path else None
         source_by_name = self._submaterials_by_unique_name(source_path, source) if source is not None else {}
 
-        def _match(name: str, position: int):
+        def _match(name: str, position: int, slot_material_name: str = ""):
+            # The slot's name carries its material and its position there, which identifies
+            # the submaterial even when two share a name (Atzkav: two "bare_metal_01").
+            origin = _slot_material_origin(slot_material_name)
+            if origin is not None:
+                assembled = self._sidecar_for_material_stem(origin[0])
+                if assembled is not None:
+                    matched = _submaterial_at_slot_position(assembled.submaterials, slot_material_name)
+                    if matched is not None:
+                        return matched
             matched = target_submaterials_by_name.get(name)
             if matched is None:
                 candidates = target_submaterials_by_name_all.get(name)
@@ -707,7 +742,8 @@ class OrchestrationMixin:
                     if canonical_slot_name is None:
                         inferred_slot_mapping.append(None)
                         continue
-                    matched_submaterial = _match(canonical_slot_name, len(inferred_slot_mapping))
+                    matched_submaterial = _match(
+                        canonical_slot_name, len(inferred_slot_mapping), slot_material.name)
                     if matched_submaterial is None:
                         inferred_slot_mapping.append(None)
                         continue
@@ -727,7 +763,7 @@ class OrchestrationMixin:
                 if canonical_slot_name is None:
                     inferred_slot_mapping.append(None)
                     continue
-                matched_submaterial = _match(canonical_slot_name, slot_index)
+                matched_submaterial = _match(canonical_slot_name, slot_index, slot_material.name)
                 if matched_submaterial is None:
                     inferred_slot_mapping.append(None)
                     continue
