@@ -71,7 +71,7 @@ def _layer_color(importer, nodes, layer, palette, row):
         palette_color = importer._palette_color_socket(nodes, palette, layer.palette_channel.name, x=-1600, y=row)
         color = _color_mix(nodes, 1.0, color, palette_color, multiply=True)
         # Specular tint, as ApplyPaletteParams: the palette specular replaces the layer's.
-        if layer_tint_mode(layer) & 2:
+        if layer_tint_mode(layer) != 1:
             palette_specular = importer._palette_specular_socket(
                 nodes, palette, layer.palette_channel.name, x=-1600, y=row - 110)
     image = importer._image_node(nodes, layer.diffuse_export_path, x=-1400, y=row, is_color=True)

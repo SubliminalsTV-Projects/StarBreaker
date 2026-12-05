@@ -87,7 +87,8 @@ class LayerBlendColorTests(unittest.TestCase):
 
     def test_palette_multiplies_authored_tint_only_on_routed_layer(self):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None,
-            _palette_color_socket=lambda nodes, palette, channel, **kwargs: palette[channel])
+            _palette_color_socket=lambda nodes, palette, channel, **kwargs: palette[channel],
+            _palette_specular_socket=lambda nodes, palette, channel, **kwargs: (.04, .04, .04))
         palette = {"primary": (.04, .05, .053), "secondary": (.112, .112, .107)}
         layer = SimpleNamespace(layer_snapshot={"diffuse": [1, 1, 1], "specular": [.04] * 3},
             tint_color=(.533, .533, .533), palette_channel=SimpleNamespace(name="secondary"), diffuse_export_path=None)
@@ -110,6 +111,10 @@ class LayerBlendColorTests(unittest.TestCase):
         layer.resolved_material = {"authored_public_params": [{"name": "TintMode", "value": "1"}]}
         color, _, _ = module._layer_color(importer, None, layer, {}, 0)
         self.assertEqual(color, (.5, .5, .5))
+        # Layer shader enum TintMode: Diffuse and Specular = 0, Diffuse only = 1, Specular only = 2.
+        layer.resolved_material = {"authored_public_params": [{"name": "TintMode", "value": "0"}]}
+        color, _, _ = module._layer_color(importer, None, layer, {}, 0)
+        self.assertEqual(color, (.6, .4, .2))
 
     def test_each_blend_channel_preserves_its_layer_color_and_reflection(self):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
