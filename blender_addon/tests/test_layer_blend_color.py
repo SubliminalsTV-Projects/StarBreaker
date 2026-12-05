@@ -51,6 +51,21 @@ class LayerBlendColorTests(unittest.TestCase):
         self.assertEqual(surface.inputs["Metallic"].default_value, .7)
         self.assertEqual(surface.inputs["Base Color"].default_value, (.1, .2, .3, 1.0))
 
+    def test_single_layer_without_blend_map_takes_the_layer_rules(self):
+        # The Arlington's chrome (one metal layer on the palette, no %BLEND_MAP) shades BaseLayer1 alone.
+        base = SimpleNamespace(name="BaseLayer1")
+        wear = SimpleNamespace(name="WearLayer1")
+        record = SimpleNamespace(shader_family="LayerBlend_V2", layer_manifest=[base, wear],
+            texture_slots=[], public_params={})
+        surface = SimpleNamespace(inputs={key: SimpleNamespace(default_value=None) for key in ("Base Color", "Specular Tint", "Metallic")})
+        values = {id(base): ((.45, .45, .45), (1.0, 1.0, 1.0), 1.0), id(wear): ((.2, .2, .2), (.5, .5, .5), 0.0)}
+        with patch.object(module, "_layer_color", side_effect=lambda importer, nodes, layer, palette, row: values[id(layer)]),                 patch.object(module, "_color_mix", side_effect=lambda nodes, f, a, b, **kw: tuple(x * (1 - f) + y * f for x, y in zip(a, b))),                 patch.object(module, "_float_mix", side_effect=lambda nodes, f, a, b: a * (1 - f) + b * f):
+            self.assertTrue(module.apply_layer_blend_color(None, None, record, None, 0.0, surface))
+        self.assertEqual(surface.inputs["Base Color"].default_value, (.45, .45, .45, 1.0))
+        self.assertEqual(surface.inputs["Metallic"].default_value, 1.0)
+        record.layer_manifest = [SimpleNamespace(name="BaseLayer1"), SimpleNamespace(name="BaseLayer2")]
+        self.assertFalse(module.apply_layer_blend_color(None, None, record, None, None, surface))
+
     def test_omitted_layer_preserves_remaining_mask_positions(self):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
         layers = [None] + [SimpleNamespace(layer_snapshot={"diffuse": [v] * 3},

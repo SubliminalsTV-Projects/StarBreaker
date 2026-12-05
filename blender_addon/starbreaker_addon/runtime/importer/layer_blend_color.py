@@ -107,22 +107,32 @@ def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_factor, 
     indexed = {layer.name: layer for layer in submaterial.layer_manifest}
     base_layers = [indexed.get(f"BaseLayer{i}") for i in range(1, 5)]
     wear_layers = [indexed.get(f"WearLayer{i}") for i in range(1, 5)]
-    if base_layers[3] is None:
-        return False
-    mask = next((t for t in submaterial.texture_slots if t.role == "blend_mask" and t.export_path), None)
-    if mask is None:
-        return False
-    image = importer._image_node(nodes, mask.export_path, x=-1800, y=-500, is_color=False)
-    if image is None:
-        return False
-    separate = nodes.new("ShaderNodeSeparateColor")
-    separate.mode = "RGB"
-    separate.id_data.links.new(image.outputs[0], separate.inputs[0])
-    importer._apply_uv_tiling(nodes, separate.id_data.links, image,
-        float(submaterial.public_params.get("BlendMapTiling", 1.0)), x=-2000, y=-500)
-    color, specular, metallic = _blend_layers(importer, nodes, base_layers, separate.outputs, palette, -2200)
-    if wear_factor is not None and wear_layers[3] is not None:
-        wear_color, wear_specular, wear_metallic = _blend_layers(importer, nodes, wear_layers, separate.outputs, palette, -3200)
+    if base_layers[0] is not None and all(layer is None for layer in base_layers[1:]):
+        # One layer and no blend map: the engine shades BaseLayer1 alone, by the same rules.
+        color, specular, metallic = _layer_color(importer, nodes, base_layers[0], palette, -2200)
+        wear = None
+        if wear_factor is not None and wear_layers[0] is not None:
+            wear = _layer_color(importer, nodes, wear_layers[0], palette, -3200)
+    else:
+        if base_layers[3] is None:
+            return False
+        mask = next((t for t in submaterial.texture_slots if t.role == "blend_mask" and t.export_path), None)
+        if mask is None:
+            return False
+        image = importer._image_node(nodes, mask.export_path, x=-1800, y=-500, is_color=False)
+        if image is None:
+            return False
+        separate = nodes.new("ShaderNodeSeparateColor")
+        separate.mode = "RGB"
+        separate.id_data.links.new(image.outputs[0], separate.inputs[0])
+        importer._apply_uv_tiling(nodes, separate.id_data.links, image,
+            float(submaterial.public_params.get("BlendMapTiling", 1.0)), x=-2000, y=-500)
+        color, specular, metallic = _blend_layers(importer, nodes, base_layers, separate.outputs, palette, -2200)
+        wear = None
+        if wear_factor is not None and wear_layers[3] is not None:
+            wear = _blend_layers(importer, nodes, wear_layers, separate.outputs, palette, -3200)
+    if wear is not None:
+        wear_color, wear_specular, wear_metallic = wear
         color = _color_mix(nodes, wear_factor, color, wear_color)
         specular = _color_mix(nodes, wear_factor, specular, wear_specular)
         metallic = _float_mix(nodes, wear_factor, metallic, wear_metallic)
