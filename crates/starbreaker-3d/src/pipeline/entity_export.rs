@@ -10,6 +10,7 @@
 //! Public types: `GeometryPart`, `ResolvedGeometry`.
 
 use starbreaker_datacore::error::QueryError;
+use starbreaker_datacore::material_variants::material_node;
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
@@ -108,9 +109,13 @@ pub(crate) fn entity_geometry_paths(
             record_name: record_name(),
         })?;
 
-    let material_path = db
-        .query_single::<String>(&mtl_compiled, record)?
-        .unwrap_or_default();
+    // The component's own `Material` node, beside `Geometry`, overrides the
+    // geometry's material (as for worn items). Without it a finish falls back
+    // to the mesh's .mtl: the base colour, or nothing at all.
+    let material_path = match material_node(db, record).and_then(|node| node.resolve(&[]).map(str::to_owned)) {
+        Some(path) if !path.is_empty() => path,
+        _ => db.query_single::<String>(&mtl_compiled, record)?.unwrap_or_default(),
+    };
 
     let (geometry_path, material_path) = super::geometry_variant::resolve(
         db, record, opts.geometry_tag.as_deref(), geometry_path, material_path,
