@@ -68,7 +68,11 @@ from starbreaker_addon.runtime.importer.builders import (
     _layered_wear_uses_neutral_synthetic_palette_base,
     _height_image_background_bias,
 )
-from starbreaker_addon.runtime.importer.layers import _detail_strength_or_zero, _stencil_override_selection
+from starbreaker_addon.runtime.importer.layers import (
+    _detail_strength_or_zero,
+    _manifest_layer_tint,
+    _stencil_override_selection,
+)
 from starbreaker_addon.runtime.importer.materials import _texture_reference_uses_packed_roughness_green
 
 
@@ -211,6 +215,18 @@ class LayerDetailTests(unittest.TestCase):
         )
 
         self.assertFalse(_layered_wear_uses_neutral_synthetic_palette_base(layer))
+
+    def test_manifest_layer_tint_multiplies_layer_diffuse(self) -> None:
+        layer = types.SimpleNamespace(tint_color=(0.5, 1.0, 0.25), layer_snapshot={"diffuse": [0.2, 0.4, 0.8]})
+        self.assertEqual(_manifest_layer_tint(layer), (0.1, 0.4, 0.2))
+
+    def test_manifest_layer_tint_uses_diffuse_without_tint(self) -> None:
+        layer = types.SimpleNamespace(tint_color=None, layer_snapshot={"diffuse": [0.3, 0.3, 0.3]})
+        self.assertEqual(_manifest_layer_tint(layer), (0.3, 0.3, 0.3))
+
+    def test_manifest_layer_tint_keeps_tint_without_diffuse(self) -> None:
+        layer = types.SimpleNamespace(tint_color=(0.5, 0.5, 0.5), layer_snapshot={})
+        self.assertEqual(_manifest_layer_tint(layer), (0.5, 0.5, 0.5))
 
     def test_clamp_unit_float(self) -> None:
         self.assertEqual(_clamp_unit_float(-0.5), 0.0)

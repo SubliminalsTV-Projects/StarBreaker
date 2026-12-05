@@ -96,6 +96,15 @@ def _stencil_override_selection(
     return selected_tint, selected_specular, color_enable, tone_mode
 
 
+def _manifest_layer_tint(layer: LayerManifestEntry) -> tuple[float, float, float] | None:
+    # paletteLib ApplyTintsAndPalette: the albedo takes the layer's own diffuse as well as its tint
+    diffuse = _layer_snapshot_triplet(layer, "diffuse")
+    if diffuse is None:
+        return layer.tint_color
+    tint = layer.tint_color or (1.0, 1.0, 1.0)
+    return tuple(round(float(t) * float(d), 6) for t, d in zip(tint, diffuse))
+
+
 class LayersMixin:
     """Layer/wear/detail/stencil/iridescence wiring for ``PackageImporter``."""
 
@@ -185,7 +194,7 @@ class LayersMixin:
                 0.0, min(1.0, _float_layer_public_param(layer, "DetailGloss"))
             ),
             detail_bump_strength=max(0.0, _float_layer_public_param(layer, "DetailBump")),
-            tint_color=layer.tint_color,
+            tint_color=_manifest_layer_tint(layer),
             palette=palette,
             palette_channel_name=layer_channel_name,
             palette_finish_channel_name=layer_channel_name,
