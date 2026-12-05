@@ -1788,20 +1788,23 @@ class GroupsMixin:
         return group_tree
 
     def _ensure_runtime_ddna_roughness_group(self) -> bpy.types.ShaderNodeTree:
-        """Map DDNA-authored smoothness into roughness inside shared runtime groups."""
+        """Map DDNA-authored smoothness into roughness inside shared runtime groups.
+
+        ShadeLib GlossToRoughness: the GGX alpha is (1 - gloss)^2 and Blender squares its roughness.
+        """
 
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Runtime DDNA Roughness",
-            "ddna_roughness_v2",
+            "ddna_roughness_v3",
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
-                "ShaderNodeMath": 2,
+                "ShaderNodeMath": 1,
             },
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
             "StarBreaker Runtime DDNA Roughness",
-            signature="ddna_roughness_v2",
+            signature="ddna_roughness_v3",
             inputs=[
                 ("Smoothness", "NodeSocketFloat"),
             ],
@@ -1809,7 +1812,7 @@ class GroupsMixin:
                 ("Roughness", "NodeSocketFloat"),
             ],
         )
-        if group_tree.get("starbreaker_runtime_built_signature") == "ddna_roughness_v2":
+        if group_tree.get("starbreaker_runtime_built_signature") == "ddna_roughness_v3":
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
@@ -1817,20 +1820,15 @@ class GroupsMixin:
         _set_group_input_default(group_input, "Smoothness", 0.5)
 
         invert_node = nodes.new("ShaderNodeMath")
-        invert_node.location = (-200, 0)
+        invert_node.location = (0, 0)
         invert_node.operation = "SUBTRACT"
         invert_node.use_clamp = True
         invert_node.inputs[0].default_value = 1.0
         links.new(_output_socket(group_input, "Smoothness"), invert_node.inputs[1])
 
-        sqrt_node = nodes.new("ShaderNodeMath")
-        sqrt_node.location = (0, 0)
-        sqrt_node.operation = "SQRT"
-        sqrt_node.use_clamp = True
-        links.new(invert_node.outputs[0], sqrt_node.inputs[0])
-        links.new(sqrt_node.outputs[0], group_output.inputs["Roughness"])
+        links.new(invert_node.outputs[0], group_output.inputs["Roughness"])
 
-        group_tree["starbreaker_runtime_built_signature"] = "ddna_roughness_v2"
+        group_tree["starbreaker_runtime_built_signature"] = "ddna_roughness_v3"
         return group_tree
 
     def _ensure_runtime_color_to_luma_group(self) -> bpy.types.ShaderNodeTree:

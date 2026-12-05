@@ -5,7 +5,7 @@ Blender (skipped when Blender is not installed) and compares tiny Cycles
 renders with plain emissions of `detail_utils`' reference values:
 
 - Roughness: the group's roughness, with the detail gloss applied in
-  smoothness space (the add-on maps smoothness to roughness as sqrt(1 - s)).
+  smoothness space (roughness = 1 - s, as ShadeLib GlossToRoughness).
 - Normal: on a +Z plane with axis-aligned UVs the tangent frame is the world
   frame, so the emitted world normal is the tangent-space result.
 """
@@ -109,8 +109,8 @@ SCRIPT = textwrap.dedent(
     for rough, b, strength in {gloss_cases!r}:
         got = surface({{"Roughness Source": rough, "Palette Glossiness": 0.0,
                         "Detail Gloss Mask": b, "Detail Gloss Strength": strength}}, "Roughness", False)
-        s = detail_utils.detail_smoothness(1.0 - rough * rough, b, strength)
-        want = (1.0 - s) ** 0.5
+        s = detail_utils.detail_smoothness(1.0 - rough, b, strength)
+        want = 1.0 - s
         gloss.append([got[0], plain((want, want, want))[0], want])
     normals = []
     for base, g_, a_, bump in {normal_cases!r}:

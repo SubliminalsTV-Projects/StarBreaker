@@ -42,15 +42,15 @@ class _Math:
 def build_detail_gloss_roughness(nodes: Any, links: Any, group_input: Any, roughness: Any) -> Any:
     """Roughness after the detail gloss, applied in smoothness space.
 
-    The add-on maps smoothness to roughness as sqrt(1 - s) (DDNA Roughness
-    group), so s = 1 - r^2, s *= 1 + (2B - 1) * DetailGloss, r = sqrt(1 - s).
+    Roughness is 1 - s (DDNA Roughness group, ShadeLib GlossToRoughness),
+    so s = 1 - r, s *= 1 + (2B - 1) * DetailGloss, r = 1 - s.
     """
     math = _Math(nodes, links, x=80, y=-200)
-    smoothness = math("SUBTRACT", 1.0, math("MULTIPLY", roughness, roughness))
+    smoothness = math("SUBTRACT", 1.0, roughness)
     signed = math("MULTIPLY_ADD", _output_socket(group_input, "Detail Gloss Mask"), 2.0, -1.0)
     scale = math("MULTIPLY_ADD", signed, _output_socket(group_input, "Detail Gloss Strength"), 1.0)
     detailed = math("MULTIPLY", smoothness, scale, clamp=True, label="Detail smoothness")
-    return math("SQRT", math("SUBTRACT", 1.0, detailed), label="Roughness")
+    return math("SUBTRACT", 1.0, detailed, label="Roughness")
 
 
 def build_detail_normal_color(nodes: Any, links: Any, group_input: Any) -> Any:

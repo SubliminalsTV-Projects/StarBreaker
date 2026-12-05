@@ -75,10 +75,7 @@ class Importer:
         invert.operation = "SUBTRACT"
         invert.inputs[0].default_value = 1.0
         nodes.id_data.links.new(source, invert.inputs[1])
-        root = nodes.new("ShaderNodeMath")
-        root.operation = "SQRT"
-        nodes.id_data.links.new(invert.outputs[0], root.inputs[0])
-        return root.outputs[0]
+        return invert.outputs[0]
 
 
 def material():
@@ -99,21 +96,21 @@ class LayerBlendGlossTests(unittest.TestCase):
         for mask, gloss, wear_gloss in (((0, 0, 0), .55, 1), ((0, 1, 0), .49, 0), ((0, 0, 1), .28, 1)):
             with self.subTest(mask=mask):
                 base, wear = module.build_layer_blend_roughness(Importer(mask), Nodes(), record)
-                self.assertAlmostEqual(base.value(), math.sqrt(1 - .96 * gloss))
+                self.assertAlmostEqual(base.value(), 1 - .96 * gloss)
                 self.assertIsNotNone(wear)
-                self.assertAlmostEqual(wear.value(), math.sqrt(1 - .96 * wear_gloss))
+                self.assertAlmostEqual(wear.value(), 1 - .96 * wear_gloss)
 
     def test_authored_gloss_uses_each_blend_channel(self):
         for mask, gloss in (((1, 0, 0), 1), ((0, 1, 0), .49), ((0, 0, 1), .28), ((0, 0, 0), .55)):
             with self.subTest(mask=mask):
                 importer = Importer(mask)
                 base, wear = module.build_layer_blend_roughness(importer, Nodes(), material())
-                self.assertAlmostEqual(base.value(), math.sqrt(1 - .96 * gloss))
+                self.assertAlmostEqual(base.value(), 1 - .96 * gloss)
                 self.assertIn(3.0, importer.tilings)
 
     def test_red_has_priority_over_green_and_blue(self):
         base, _ = module.build_layer_blend_roughness(Importer((1, 1, 1)), Nodes(), material())
-        self.assertAlmostEqual(base.value(), .2)
+        self.assertAlmostEqual(base.value(), .04)
 
     def test_zero_wear_gloss_is_preserved(self):
         _, wear = module.build_layer_blend_roughness(Importer((0, 1, 0)), Nodes(), material())
@@ -123,25 +120,25 @@ class LayerBlendGlossTests(unittest.TestCase):
         record = material()
         record.layer_manifest[2].gloss_mult = None
         base, _ = module.build_layer_blend_roughness(Importer((0, 0, 1)), Nodes(), record)
-        self.assertAlmostEqual(base.value(), .2)
+        self.assertAlmostEqual(base.value(), .04)
 
     def test_authored_shininess_modulates_texture(self):
         record = material()
         record.layer_manifest[0].layer_snapshot["shininess"] = 127.5
         base, _ = module.build_layer_blend_roughness(Importer((1, 0, 0)), Nodes(), record)
-        self.assertAlmostEqual(base.value(), math.sqrt(1 - .96 * .5))
+        self.assertAlmostEqual(base.value(), 1 - .96 * .5)
 
     def test_alpha_smoothness_and_derived_roughness_agree(self):
         record = material()
         for layer in record.layer_manifest:
             layer.roughness_texture.alpha_semantic = "smoothness"
         base, _ = module.build_layer_blend_roughness(Importer((0, 0, 1)), Nodes(), record)
-        self.assertAlmostEqual(base.value(), math.sqrt(1 - .96 * .28))
+        self.assertAlmostEqual(base.value(), 1 - .96 * .28)
 
     def test_fractional_masks_blend_in_smoothness_space(self):
         base, _ = module.build_layer_blend_roughness(Importer((.2, .4, .6)), Nodes(), material())
         gloss = ((.55 * .4 + .28 * .6) * .6 + .49 * .4) * .8 + 1.0 * .2
-        self.assertAlmostEqual(base.value(), math.sqrt(1 - .96 * gloss))
+        self.assertAlmostEqual(base.value(), 1 - .96 * gloss)
 
     def test_other_families_keep_existing_path(self):
         record = material()

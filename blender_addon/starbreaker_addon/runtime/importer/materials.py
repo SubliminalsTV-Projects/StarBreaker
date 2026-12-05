@@ -584,7 +584,7 @@ class MaterialsMixin:
         image_node = self._image_node(nodes, texture.export_path, x=x, y=y, is_color=False)
         if image_node is None:
             return None, False
-        return image_node.outputs[0], False
+        return self._stored_roughness_socket(nodes, image_node.outputs[0], x=x + 180, y=y), False
 
     def _roughness_socket_for_layer_surface(
         self,
@@ -1085,7 +1085,17 @@ class MaterialsMixin:
         if hasattr(separate, "mode"):
             separate.mode = "RGB"
         image_node.id_data.links.new(image_node.outputs[0], separate.inputs[0])
-        return _output_socket(separate, "Green")
+        return self._stored_roughness_socket(nodes, _output_socket(separate, "Green"), x=x + 360, y=y)
+
+    def _stored_roughness_socket(self, nodes: bpy.types.Nodes, stored: Any, *, x: int, y: int) -> Any:
+        # an exported _ddna_roughness texture holds sqrt(1 - gloss); the engine's roughness is 1 - gloss
+        square = nodes.new("ShaderNodeMath")
+        square.location = (x, y)
+        square.operation = "MULTIPLY"
+        square.label = "StarBreaker Stored Roughness"
+        square.id_data.links.new(stored, square.inputs[0])
+        square.id_data.links.new(stored, square.inputs[1])
+        return square.outputs[0]
 
 
 

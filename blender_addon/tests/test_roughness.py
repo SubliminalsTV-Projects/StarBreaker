@@ -37,8 +37,9 @@ class DdnaRoughnessTests(unittest.TestCase):
     def test_full_smoothness_maps_to_zero_roughness(self) -> None:
         self.assertAlmostEqual(ddna_smoothness_to_roughness(1.0), 0.0)
 
-    def test_mid_smoothness_uses_perceptual_invert(self) -> None:
-        self.assertAlmostEqual(ddna_smoothness_to_roughness(0.25), 0.8660254037844386)
+    def test_mid_smoothness_matches_engine_gloss_to_roughness(self) -> None:
+        # ShadeLib GlossToRoughness: GGX alpha = (1 - gloss)^2, and Blender's alpha is roughness^2
+        self.assertAlmostEqual(ddna_smoothness_to_roughness(0.25), 0.75)
 
     def test_input_is_clamped_to_unit_interval(self) -> None:
         self.assertAlmostEqual(ddna_smoothness_to_roughness(-3.0), 1.0)
@@ -58,13 +59,13 @@ class DdnaRoughnessTests(unittest.TestCase):
     def test_ddna_and_palette_gloss_combine_before_one_remap(self) -> None:
         self.assertAlmostEqual(
             ddna_and_palette_gloss_to_roughness(0.25, 0.5),
-            0.6123724356957945,
+            0.375,
         )
 
     def test_derived_roughness_and_palette_gloss_do_not_remap_roughness_twice(self) -> None:
         self.assertAlmostEqual(
-            roughness_and_palette_gloss_to_roughness(0.8660254037844386, 0.5),
-            0.6123724356957945,
+            roughness_and_palette_gloss_to_roughness(0.75, 0.5),
+            0.375,
         )
 
 
