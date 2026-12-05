@@ -269,10 +269,14 @@ fn load_geometry_parts(
         }
     }
 
-    let effective_material = resolved.parts[0]
-        .material_override
-        .as_deref()
-        .unwrap_or(material_path);
+    // The entity's material overrides the one its character definition binds
+    // to the model, as it does for the other parts: a finish (Corbel Raider
+    // Camo) names its own .mtl, while the shared .cdf binds the base one.
+    let effective_material = if material_path.is_empty() {
+        resolved.parts[0].material_override.as_deref().unwrap_or(material_path)
+    } else {
+        material_path
+    };
     let (mut mesh, mtl_file, textures, mut nmc) = load_single_mesh(
         p4k,
         &primary_path,
