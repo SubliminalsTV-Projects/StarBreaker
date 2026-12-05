@@ -71,6 +71,7 @@ from ..record_utils import (
     _submaterial_texture_reference,
     _suppresses_virtual_tint_palette_stencil_input,
 )
+from .texture_color_space import png_color_encoding
 from .types import MATERIAL_NODE_LAYOUT, LayerSurfaceSockets
 from .utils import (
     _contract_input_uses_color,
@@ -1453,6 +1454,9 @@ class MaterialsMixin:
         if resolved is None or not resolved.is_file():
             return None
         resolved_str = str(resolved)
+        encoding = png_color_encoding(resolved_str)
+        if encoding is not None:
+            is_color = encoding
         if not self._package_uses_fps_weapon_pom_material_logic():
             for existing in nodes:
                 if existing.bl_idname != "ShaderNodeTexImage":

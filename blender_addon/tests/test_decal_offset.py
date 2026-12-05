@@ -3759,6 +3759,66 @@ class MaterialReuseTests(unittest.TestCase):
             else:
                 bpy.path = original_path
 
+    def test_image_node_takes_color_space_from_the_png_tag(self) -> None:
+        import bpy
+        import struct
+        import tempfile
+        import zlib
+
+        class FakeImage:
+            def __init__(self, filepath: str):
+                self.filepath = filepath
+                self.library = None
+                self.colorspace_settings = types.SimpleNamespace(name="sRGB")
+                self.alpha_mode = "STRAIGHT"
+
+        class FakeImages(list):
+            def load(self, filepath: str, *, check_existing: bool = True):
+                image = FakeImage(filepath)
+                self.append(image)
+                return image
+
+        class ImageNodeImporter(MaterialsMixin):
+            def __init__(self, root: Path) -> None:
+                self.package = types.SimpleNamespace(
+                    resolve_path=lambda value: root / value,
+                    scene=types.SimpleNamespace(raw={"assembly_kind": "fps_weapon"}),
+                )
+
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        def png(*chunks: bytes) -> bytes:
+            ihdr = chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+            return b"\x89PNG\r\n\x1a\n" + ihdr + b"".join(chunks) + chunk(b"IEND", b"")
+
+        original_images = getattr(bpy.data, "images", None)
+        original_path = getattr(bpy, "path", None)
+        bpy.data.images = FakeImages()
+        bpy.path = types.SimpleNamespace(abspath=lambda filepath, library=None: filepath)
+        try:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                (root / "blend_srgb.png").write_bytes(png(chunk(b"sRGB", b"\x00")))
+                (root / "diff_linear.png").write_bytes(png(chunk(b"gAMA", struct.pack(">I", 100_000))))
+                (root / "untagged.png").write_bytes(png())
+                importer = ImageNodeImporter(root)
+                nodes = FakeNodes()
+
+                mask = importer._image_node(nodes, "blend_srgb.png", x=0, y=0, is_color=False)
+                diffuse = importer._image_node(nodes, "diff_linear.png", x=0, y=0, is_color=True)
+                untagged = importer._image_node(nodes, "untagged.png", x=0, y=0, is_color=False)
+
+                self.assertEqual(mask.image.colorspace_settings.name, "sRGB")
+                self.assertEqual(diffuse.image.colorspace_settings.name, "Non-Color")
+                self.assertEqual(untagged.image.colorspace_settings.name, "Non-Color")
+        finally:
+            bpy.data.images = original_images
+            if original_path is None:
+                delattr(bpy, "path")
+            else:
+                bpy.path = original_path
+
     def test_image_node_uses_legacy_shared_image_datablock_for_non_fps_packages(self) -> None:
         import bpy
         import tempfile
