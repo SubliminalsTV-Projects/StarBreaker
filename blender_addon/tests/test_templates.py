@@ -255,6 +255,20 @@ class TemplateTests(unittest.TestCase):
         inactive = synthetic_submaterial("NoDraw", active=False)
         self.assertEqual(active_submaterials([active, inactive]), [active])
 
+    def test_illum_pom_decal_flag_draws_no_colour(self) -> None:
+        # MtlFlags 0x20000000 marks POM decal sheets: white greeble atlases the game shows
+        # only as relief on the surface beneath, never as white paint.
+        tokens = ["NORMAL_MAP", "DECAL", "DECAL_OPACITY_MAP", "PARALLAX_OCCLUSION_MAPPING"]
+        flagged = synthetic_submaterial("Illum", tokens=tokens)
+        flagged.raw["authored_attributes"] = [{"name": "MtlFlags", "value": "1660944544"}]
+        self.assertEqual(template_plan_for_submaterial(flagged).template_key, "nodraw")
+        plain = synthetic_submaterial("Illum", tokens=tokens)
+        plain.raw["authored_attributes"] = [{"name": "MtlFlags", "value": "50331776"}]
+        self.assertEqual(template_plan_for_submaterial(plain).template_key, "decal_stencil")
+        mesh_decal = synthetic_submaterial("MeshDecal", tokens=["PARALLAX_OCCLUSION_MAPPING"])
+        mesh_decal.raw["authored_attributes"] = [{"name": "MtlFlags", "value": "1660944544"}]
+        self.assertEqual(template_plan_for_submaterial(mesh_decal).template_key, "decal_stencil")
+
 
 if __name__ == "__main__":
     unittest.main()

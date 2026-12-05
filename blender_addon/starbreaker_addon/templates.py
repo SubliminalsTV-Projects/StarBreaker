@@ -53,13 +53,33 @@ def _uses_decal_or_stencil_template(submaterial: SubmaterialRecord) -> bool:
     return family == "MeshDecal" or flags.has_decal or (flags.has_stencil_map and family != "HardSurface")
 
 
+MTL_FLAG_POM_DECAL = 0x20000000
+
+
+def _is_illum_pom_decal(submaterial: SubmaterialRecord) -> bool:
+    """Illum POM decal sheets (MtlFlags 0x20000000) add relief only in game.
+
+    Their TexSlot1 is a white greeble atlas with Diffuse 1,1,1; drawn as colour it
+    paints white plates over the surface beneath, which the game never shows.
+    """
+    if submaterial.shader_family != "Illum":
+        return False
+    for attribute in submaterial.raw.get("authored_attributes", []) or []:
+        if isinstance(attribute, dict) and attribute.get("name") == "MtlFlags":
+            try:
+                return bool(int(attribute.get("value", 0)) & MTL_FLAG_POM_DECAL)
+            except (TypeError, ValueError):
+                return False
+    return False
+
+
 def template_plan_for_submaterial(submaterial: SubmaterialRecord) -> MaterialTemplatePlan:
     family = submaterial.shader_family
     flags = submaterial.decoded_feature_flags
 
     if family == "NoDraw":
         return MaterialTemplatePlan("nodraw", "NoDraw", "CLIP", "NONE", False, False, False, False, False, True)
-    if _is_empty_livery_decal(submaterial):
+    if _is_empty_livery_decal(submaterial) or _is_illum_pom_decal(submaterial):
         return MaterialTemplatePlan("nodraw", "NoDraw", "CLIP", "NONE", False, False, False, False, False, True)
     if submaterial.activation_state != "active" and not _uses_decal_or_stencil_template(submaterial):
         return MaterialTemplatePlan("nodraw", "NoDraw", "CLIP", "NONE", False, False, False, False, False, True)
