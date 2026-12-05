@@ -23,6 +23,7 @@ from typing import Any
 import bpy
 from .layer_blend_gloss import build_layer_blend_roughness
 from .layer_blend_color import apply_layer_blend_color, layer_specular_tint
+from .layer_blend_iridescence import apply_layer_blend_iridescence
 from .layer_blend_ao import apply_layer_blend_ao
 from .layer_blend_decals import apply_layer_blend_decals
 
@@ -2514,6 +2515,7 @@ class BuildersMixin:
 
         apply_layer_blend_color(self, nodes, submaterial, palette, wear_factor_socket, principled_group)
         apply_layer_blend_decals(self, nodes, submaterial, wear_factor_socket, principled_group)
+        apply_layer_blend_iridescence(self, nodes, submaterial, principled_group)
         apply_layer_blend_ao(self, nodes, submaterial, principled_group)
 
         # Normal map.
