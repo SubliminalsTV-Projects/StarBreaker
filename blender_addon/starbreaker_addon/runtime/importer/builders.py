@@ -29,6 +29,7 @@ from ..illum_utils import blend_layer_terms as illum_blend_layer_terms, primary_
 from .layer_blend_iridescence import apply_layer_blend_iridescence
 from .layer_blend_ao import apply_layer_blend_ao
 from .layer_blend_cloth import apply_layer_blend_cloth
+from .layer_blend_glow import apply_layer_blend_glow
 from .layer_blend_decals import apply_layer_blend_decals
 
 try:
@@ -2562,6 +2563,8 @@ class BuildersMixin:
         apply_layer_blend_color(self, nodes, submaterial, palette, wear_factor_socket, principled_group,
             (lambda color: hal_shift(nodes, hal, color)) if hal is not None else None)
         apply_layer_blend_decals(self, nodes, submaterial, wear_factor_socket, principled_group)
+        apply_layer_blend_glow(self, nodes, submaterial, palette, principled_group,
+            (lambda color: hal_shift(nodes, hal, color)) if hal is not None else None)
         apply_layer_blend_iridescence(self, nodes, submaterial, principled_group)
         apply_layer_blend_ao(self, nodes, submaterial, principled_group)
         apply_layer_blend_cloth(self, nodes, submaterial)
