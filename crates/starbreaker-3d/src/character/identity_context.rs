@@ -243,6 +243,7 @@ impl HeadAssets {
                 source: source.clone(),
                 hidden_zones: Default::default(),
                 split_zones: Vec::new(),
+                wear: None,
             })
             .collect()
     }

@@ -573,6 +573,7 @@ mod tests {
             geometry: "m_hat.skin".into(),
             material: String::new(),
             other_gender,
+            wear: None,
         })
     }
 

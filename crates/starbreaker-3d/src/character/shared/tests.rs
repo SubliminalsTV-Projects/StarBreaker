@@ -121,6 +121,7 @@ fn rig(blendshapes: Option<BlendShapes>) -> CharacterRig {
             source: Arc::new(PartSource::from_head_mesh("teeth.skin", &part)),
             hidden_zones: Default::default(),
             split_zones: Vec::new(),
+            wear: None,
             mesh: part,
             skeleton: BindPoseSkeleton {
                 bones: vec![head_bone("jaw", None, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]), head_bone("root", None, [0.0; 3], [0.0; 3])],

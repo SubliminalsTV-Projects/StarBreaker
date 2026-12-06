@@ -546,6 +546,7 @@ pub(crate) fn load_child_payloads(
                     }
                 }
                 Some(crate::types::EntityPayload {
+                    geometry_wear: None,
                     mesh: loaded.mesh.clone(),
                     materials: loaded.materials.clone(),
                     textures: loaded.textures.clone(),
@@ -569,6 +570,7 @@ pub(crate) fn load_child_payloads(
                 })
             } else if child.nmc.is_some() {
                 Some(crate::types::EntityPayload {
+                    geometry_wear: None,
                     mesh: empty_child_mesh(),
                     materials: None,
                     textures: None,

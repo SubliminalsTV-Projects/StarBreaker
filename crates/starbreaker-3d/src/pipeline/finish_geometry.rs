@@ -176,6 +176,7 @@ pub(crate) fn finish_part_payloads(
                 None
             };
             payloads.push(ChildPayload {
+                geometry_wear: None,
                 mesh,
                 materials,
                 textures,

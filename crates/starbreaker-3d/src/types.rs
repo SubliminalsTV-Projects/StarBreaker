@@ -848,6 +848,9 @@ pub struct UiBinding {
 
 pub struct EntityPayload {
     pub mesh: Mesh,
+    /// The geometry node's authored `Wear` (DataCore `SGeometryDataParams.Wear`),
+    /// written to the scene as `geometry_wear`; `None` when not resolved.
+    pub geometry_wear: Option<f32>,
     pub materials: Option<crate::mtl::MtlFile>,
     pub textures: Option<MaterialTextures>,
     pub nmc: Option<crate::nmc::NodeMeshCombo>,

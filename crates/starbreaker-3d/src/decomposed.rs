@@ -163,6 +163,8 @@ struct SceneInstanceRecord {
     detach_direction: [f32; 3],
     port_flags: String,
     ui_bindings: Vec<UiBinding>,
+    /// The geometry node's authored `Wear` (`EntityPayload::geometry_wear`).
+    geometry_wear: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -367,6 +369,7 @@ fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChi
 
         let child_idx = builder.attach_child_entity(
             crate::types::EntityPayload {
+                geometry_wear: child.geometry_wear,
                 mesh: empty_scene_graph_mesh(),
                 materials: None,
                 textures: None,
@@ -1473,6 +1476,7 @@ pub(crate) fn write_decomposed_export(
             detach_direction: child.detach_direction,
             port_flags: child.port_flags.clone(),
             ui_bindings,
+            geometry_wear: child.geometry_wear,
         });
 
         if child_count > 0 {
@@ -2372,6 +2376,7 @@ fn scene_instance_json(instance: &SceneInstanceRecord) -> serde_json::Value {
         "detach_direction": instance.detach_direction,
         "port_flags": instance.port_flags,
         "item_type": instance.item_type,
+        "geometry_wear": instance.geometry_wear,
         "ui_bindings": instance.ui_bindings.iter().map(ui_binding_json).collect::<Vec<_>>(),
     })
 }
@@ -7868,8 +7873,12 @@ mod tests {
             detach_direction: [0.0, 0.0, -1.0],
             port_flags: "invisible uneditable".into(),
             ui_bindings: Vec::new(),
+            geometry_wear: Some(0.15),
         };
         assert!(scene_instance_json(&child).as_object().unwrap().contains_key("item_type"));
+        assert!((scene_instance_json(&child)["geometry_wear"].as_f64().unwrap() - 0.15).abs() < 1e-6);
+        let unworn = SceneInstanceRecord { geometry_wear: None, ..child.clone() };
+        assert!(scene_instance_json(&unworn)["geometry_wear"].is_null());
         assert_eq!(scene_instance_json(&child)["item_type"], "Seat");
         let unknown = SceneInstanceRecord { item_type: None, ..child.clone() };
         assert!(scene_instance_json(&unknown)["item_type"].is_null());
@@ -8153,6 +8162,7 @@ mod tests {
     #[test]
     fn engine_glow_targets_require_main_thruster_attach_def_type() {
         let child = EntityPayload {
+            geometry_wear: None,
             mesh: sample_mesh(vec![]),
             materials: None,
             textures: None,
@@ -8177,6 +8187,7 @@ mod tests {
         assert!(should_export_engine_glow_targets(&child));
 
         let maneuver_child = EntityPayload {
+            geometry_wear: None,
             attach_def_type: Some("ManneuverThruster".into()),
             ..child
         };
@@ -8305,6 +8316,7 @@ mod tests {
             .get("hardpoint_docking_module")
             .expect("target node should exist") as usize;
         let child = EntityPayload {
+            geometry_wear: None,
             mesh: empty_test_mesh(),
             materials: None,
             textures: None,

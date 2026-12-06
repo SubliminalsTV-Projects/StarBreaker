@@ -988,6 +988,7 @@ mod tests {
         materials: crate::mtl::MtlFile,
     ) -> crate::types::EntityPayload {
         crate::types::EntityPayload {
+            geometry_wear: None,
             mesh: triangle_mesh(),
             materials: Some(materials),
             textures: None,

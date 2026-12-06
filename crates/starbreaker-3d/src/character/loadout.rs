@@ -69,7 +69,7 @@ fn items(xml: &starbreaker_cryxml::CryXml<'_>, node: &CryXmlNode) -> Vec<Loadout
 }
 
 /// A worn item resolved for a gender.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Garment {
     /// The item record (`EntityClassDefinition`) GUID.
     pub record: CigGuid,
@@ -82,6 +82,8 @@ pub struct Garment {
     /// `.mtl` path.
     pub material: String,
     pub clothing: Clothing,
+    /// The worn node's authored `Wear` ([`WornGeometry::wear`]).
+    pub wear: Option<f32>,
 }
 
 /// The garments of a loadout, its props and the ports they hide.
@@ -158,6 +160,7 @@ pub fn resolve_garments(db: &Database, entries: &[LoadoutEntry], gender: &str, r
                 geometry: worn.geometry,
                 material: worn.material,
                 clothing: clothing_params(db, record),
+                wear: worn.wear,
             },
         ));
     }
@@ -239,12 +242,14 @@ fn worn_prop(
 
 /// A wearable item's worn mesh: the gendered `.skin` and its `.mtl` (empty:
 /// the `.skin`'s own).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WornGeometry {
     pub geometry: String,
     pub material: String,
     /// The mesh is the other gender's: the item has none for the one asked.
     pub other_gender: bool,
+    /// The variant node's authored `Wear` ([`SubGeometryVariant::wear`]).
+    pub wear: Option<f32>,
 }
 
 /// The variant a wearer of `gender` wears: the `.skin` of the node tagged
@@ -292,6 +297,7 @@ pub fn rigid_geometry(index: &EntityIndex, record: &Record, gender: &str, contex
         geometry_path,
         material_path: material.unwrap_or_default(),
         deformer_type: String::new(),
+        wear: None,
     });
     Some(variant_geometry(db, record, pick_rigid_variant(&variants, own.as_ref(), gender)?, gender, context))
 }
@@ -307,6 +313,7 @@ fn variant_geometry(db: &Database, record: &Record, variant: &SubGeometryVariant
         geometry: variant.geometry_path.clone(),
         material,
         other_gender: !variant.tag.eq_ignore_ascii_case(gender),
+        wear: variant.wear,
     }
 }
 
@@ -324,7 +331,7 @@ mod tests {
     use super::*;
 
     fn v(tag: &str, geometry: &str) -> SubGeometryVariant {
-        SubGeometryVariant { tag: tag.into(), geometry_path: geometry.into(), material_path: String::new(), deformer_type: String::new() }
+        SubGeometryVariant { tag: tag.into(), geometry_path: geometry.into(), material_path: String::new(), deformer_type: String::new(), wear: None }
     }
 
     /// The worn mesh is the `.skin` of the node tagged with exactly the

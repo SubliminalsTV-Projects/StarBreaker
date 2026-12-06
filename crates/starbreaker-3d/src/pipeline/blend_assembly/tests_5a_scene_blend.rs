@@ -2206,6 +2206,7 @@ fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput 
     let mut children = Vec::new();
     for i in 0..num_children {
         children.push(crate::types::EntityPayload {
+            geometry_wear: None,
             mesh: root_mesh.clone(),
             materials: None,
             textures: None,

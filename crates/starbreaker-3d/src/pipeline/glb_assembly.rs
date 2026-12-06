@@ -235,6 +235,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             if let Some(asset) = asset {
                 let verts = asset.mesh.positions.len();
                 child_payloads.push(EntityPayload {
+                    geometry_wear: None,
                     mesh: asset.mesh,
                     materials: asset.materials,
                     textures: asset.textures,

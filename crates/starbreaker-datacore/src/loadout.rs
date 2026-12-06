@@ -56,6 +56,9 @@ pub struct SubGeometryVariant {
     /// `SGeometryDataParams.DeformerType` (e.g. `Standard`, `WD_Elastic`,
     /// `WD_ElasticNUScaling`); empty when absent.
     pub deformer_type: String,
+    /// `SGeometryDataParams.Wear` on the node (the geometry's authored wear,
+    /// e.g. 0.15 on an armour piece's gender nodes); `None` when absent.
+    pub wear: Option<f32>,
 }
 
 /// Pre-built index for fast entity lookups and cached compiled query paths.
@@ -558,6 +561,7 @@ fn collect_sub_geometry_variants(
             _ => None,
         })
         .unwrap_or_default();
+    let wear = get_object_field(node, "Geometry").and_then(|gd| get_f32_field(gd, "Wear"));
     if let Some(geometry_path) = geom {
         let tag = combined_tags.join(" ");
         if !tag.is_empty()
@@ -571,6 +575,7 @@ fn collect_sub_geometry_variants(
                 geometry_path,
                 material_path: mtl.unwrap_or_default(),
                 deformer_type,
+                wear,
             });
         }
     }
@@ -923,6 +928,24 @@ mod tests {
         }));
     }
 
+    /// A gender node's `SGeometryDataParams.Wear` rides on its variant
+    /// (Geist armour: `Wear="0.15"` on Male/Female); absent stays `None`.
+    #[test]
+    fn collect_sub_geometry_variants_keeps_the_node_wear() {
+        let mut male = geometry_node("Male", "m_arms.skin", Vec::new());
+        if let Value::Object { fields, .. } = &mut male
+            && let Some((_, Value::Object { fields: data, .. })) = fields.iter_mut().find(|(k, _)| *k == "Geometry")
+        {
+            data.push(("Wear", Value::Float(0.15)));
+        }
+        let root = geometry_node("", "crate.cgf", vec![male, geometry_node("Female", "f_arms.skin", Vec::new())]);
+        let mut variants = Vec::new();
+        collect_sub_geometry_variants(&root, &[], &mut variants);
+        let wear = |tag: &str| variants.iter().find(|v| v.tag == tag).map(|v| v.wear);
+        assert_eq!(wear("male"), Some(Some(0.15)));
+        assert_eq!(wear("female"), Some(None));
+    }
+
     #[test]
     fn match_sub_geometry_variant_prefers_most_specific_selector() {
         let variants = vec![
@@ -931,24 +954,28 @@ mod tests {
                 geometry_path: "Objects/Ships/Vulture/Front_Left.cga".to_string(),
                 material_path: String::new(),
                 deformer_type: String::new(),
+                wear: None,
             },
             SubGeometryVariant {
                 tag: "front left".to_string(),
                 geometry_path: "Objects/Ships/Vulture/Front_Left.cga".to_string(),
                 material_path: String::new(),
                 deformer_type: String::new(),
+                wear: None,
             },
             SubGeometryVariant {
                 tag: "front right".to_string(),
                 geometry_path: "Objects/Ships/Vulture/Front_Right.cga".to_string(),
                 material_path: String::new(),
                 deformer_type: String::new(),
+                wear: None,
             },
             SubGeometryVariant {
                 tag: "rear".to_string(),
                 geometry_path: "Objects/Ships/Vulture/Rear.cga".to_string(),
                 material_path: String::new(),
                 deformer_type: String::new(),
+                wear: None,
             },
         ];
 
@@ -975,12 +1002,14 @@ mod tests {
                 geometry_path: "Objects/fps_weapons/gadgets/grin/multitool/Cutter/gdgt_fps_grin_multitool_cutter.cgf".to_string(),
                 material_path: "Objects/fps_weapons/gadgets/grin/multitool/Cutter/gdgt_fps_grin_multitool_cutter_mirage_mat.mtl".to_string(),
                 deformer_type: String::new(),
+                wear: None,
             },
             SubGeometryVariant {
                 tag: "red01".to_string(),
                 geometry_path: "Objects/fps_weapons/gadgets/grin/multitool/Cutter/gdgt_fps_grin_multitool_cutter.cgf".to_string(),
                 material_path: "Objects/fps_weapons/gadgets/grin/multitool/Cutter/gdgt_fps_grin_multitool_cutter_bloodline_mat.mtl".to_string(),
                 deformer_type: String::new(),
+                wear: None,
             },
         ];
 
@@ -995,6 +1024,7 @@ mod tests {
                 .to_string(),
             material_path: String::new(),
             deformer_type: String::new(),
+            wear: None,
         }];
 
         assert!(should_attempt_sub_geometry_resolution(None, &variants));

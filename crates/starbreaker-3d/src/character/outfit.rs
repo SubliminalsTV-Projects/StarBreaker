@@ -194,6 +194,7 @@ impl Outfit {
             source: b.source.clone(),
             hidden_zones: self.body_hidden_zones.clone(),
             split_zones: Vec::new(),
+            wear: None,
         });
         let garments = self.garments.iter().map(|g| CharacterPart {
             name: stem(&g.garment.geometry),
@@ -202,6 +203,7 @@ impl Outfit {
             source: g.source.clone(),
             hidden_zones: g.hidden_zones.clone(),
             split_zones: g.split_zones.clone(),
+            wear: g.garment.wear,
         });
         body.chain(garments).collect()
     }

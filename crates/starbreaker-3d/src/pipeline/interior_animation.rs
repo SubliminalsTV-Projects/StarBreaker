@@ -173,6 +173,7 @@ pub(crate) fn extract_animated_interior_children(
             continue;
         };
         children.push(EntityPayload {
+            geometry_wear: None,
             mesh: loaded_payload.mesh.clone(),
             materials: loaded_payload.materials.clone(),
             textures: loaded_payload.textures.clone(),

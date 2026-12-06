@@ -89,18 +89,21 @@ mod tests {
                 geometry_path: "view.skin".into(),
                 material_path: "view.mtl".into(),
                 deformer_type: String::new(),
+                wear: None,
             },
             SubGeometryVariant {
                 tag: "male".into(),
                 geometry_path: "body.skin".into(),
                 material_path: String::new(),
                 deformer_type: String::new(),
+                wear: None,
             },
             SubGeometryVariant {
                 tag: "female".into(),
                 geometry_path: "body2.skin".into(),
                 material_path: "variant.mtl".into(),
                 deformer_type: String::new(),
+                wear: None,
             },
         ];
         assert_eq!(
@@ -120,6 +123,7 @@ mod tests {
             geometry_path: geometry.into(),
             material_path: material.into(),
             deformer_type: String::new(),
+            wear: None,
         }
     }
 

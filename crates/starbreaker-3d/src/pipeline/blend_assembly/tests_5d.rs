@@ -170,6 +170,7 @@ fn assign_decal_materials_multiple_children() {
         root_animation_controller: None,
         children: vec![
             EntityPayload {
+                geometry_wear: None,
                 entity_name: "child1".to_string(),
                 mesh: Mesh {
                     positions: vec![[1.0, 1.0, 1.0]],
@@ -251,6 +252,7 @@ fn assign_decal_materials_with_child_mesh() {
         root_animation_controller: None,
         children: vec![
             EntityPayload {
+                geometry_wear: None,
                 entity_name: "child_with_mesh".to_string(),
                 mesh: Mesh {
                     positions: vec![

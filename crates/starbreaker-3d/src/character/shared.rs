@@ -59,6 +59,9 @@ pub(crate) struct CharacterPart {
     /// Clothing zones (`EMeshChunks` names) whose submeshes are written as
     /// parts of their own, `<name>_<zone>`.
     pub split_zones: Vec<String>,
+    /// The worn item's authored geometry `Wear` (garments only; written to
+    /// the scene as `geometry_wear`).
+    pub wear: Option<f32>,
 }
 
 impl CharacterPart {
@@ -201,7 +204,9 @@ impl CharacterRig {
                     (0..mesh.submeshes.len()).filter(|&i| p.source.zones.get(i).copied().flatten() == Some(hash)).collect();
                 if !own.is_empty() {
                     let path = zone_geometry_path(&geometry_path(&p.source), zone);
-                    split.push(part_payload(root, format!("{}_{zone}", p.name), path, mesh.subset(&own).0, materials.clone(), nmc.clone()));
+                    let mut payload = part_payload(root, format!("{}_{zone}", p.name), path, mesh.subset(&own).0, materials.clone(), nmc.clone());
+                    payload.geometry_wear = p.wear;
+                    split.push(payload);
                 }
             }
             let visible = p.source.visible_submeshes(&hidden);
@@ -209,7 +214,9 @@ impl CharacterRig {
                 if visible.len() < mesh.submeshes.len() {
                     mesh = mesh.subset(&visible).0;
                 }
-                payloads.push(part_payload(root, p.name.clone(), geometry_path(&p.source), mesh, materials, nmc));
+                let mut payload = part_payload(root, p.name.clone(), geometry_path(&p.source), mesh, materials, nmc);
+                payload.geometry_wear = p.wear;
+                payloads.push(payload);
             }
             payloads.extend(split);
         }
@@ -289,6 +296,7 @@ pub(crate) fn part_payload(
     nmc: Option<crate::nmc::NodeMeshCombo>,
 ) -> EntityPayload {
     EntityPayload {
+        geometry_wear: None,
         material_path: materials.as_ref().and_then(|m| m.source_path.clone()).unwrap_or_default(),
         mesh,
         materials,
