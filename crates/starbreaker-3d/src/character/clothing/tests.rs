@@ -91,6 +91,22 @@ fn active_tags_on_a_port_must_all_be_worn() {
     assert!(!chunk_visible(&suit.chunks[0], &[on("suit", &suit)]), "no helmet");
 }
 
+/// Tags form a tree: an item's tags bring their ancestors, so a required
+/// branch tag (`Theta/Variant`) holds for an item carrying a leaf under it
+/// (`Theta/Variant/03`), and a sibling leaf does not stand in for another.
+#[test]
+fn a_required_tag_holds_for_any_tag_below_it() {
+    // 1 = Theta, 2 = Theta/Variant, 3 = Theta/Variant/03, 4 = Theta/Variant/01
+    let parents: HashMap<CigGuid, CigGuid> = [(tag(2), tag(1)), (tag(3), tag(2)), (tag(4), tag(2))].into();
+    assert_eq!(with_ancestors(vec![tag(3), tag(4), tag(9)], &parents), [tag(3), tag(2), tag(1), tag(4), tag(9)]);
+
+    let core = Clothing { tags: with_ancestors(vec![tag(3)], &parents), ..Clothing::default() };
+    let worn = |suit: &Clothing| chunk_visible(&suit.chunks[0], &[on("suit", suit), on("Armor_Torso", &core)]);
+    assert!(worn(&suit_with(conditional("Armor_Torso", vec![tag(2)]))), "a branch tag above the leaf");
+    assert!(worn(&suit_with(conditional("Armor_Torso", vec![tag(1), tag(3)]))), "the root and the leaf itself");
+    assert!(!worn(&suit_with(conditional("Armor_Torso", vec![tag(4)]))), "a sibling leaf");
+}
+
 /// With no `ActiveTags` (and no `SkipTags`) the condition asks for an
 /// empty port: it holds while nothing is worn there, `DisableTags` only
 /// test a worn item (an armour core's backpack mount shows until a tagged

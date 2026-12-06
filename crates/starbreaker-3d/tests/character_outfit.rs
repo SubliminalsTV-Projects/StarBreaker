@@ -218,3 +218,24 @@ fn an_armour_core_shows_its_backpack_mount_without_a_backpack() {
     assert_eq!(mount.zone, "omega_core_zone");
     assert!(!core.hidden_zones.contains(&zone_hash(&mount.zone)), "no backpack: the mount shows");
 }
+
+/// Tags form a tree: the Geist ASD helmet's shroud (`theta_head_zone`)
+/// asks the torso for `Manufacturer` and `Theta/Variant`, branch tags the
+/// Geist core carries only as children (`KilgoreAndPoole`, `Theta/Variant/03`).
+/// Worn together the shroud shows; without the core it does not.
+#[test]
+fn the_geist_shroud_shows_over_its_core() {
+    use starbreaker_3d::character::clothing::{Worn, clothing_params, hidden_zones, zone_hash};
+    use starbreaker_datacore::loadout::EntityIndex;
+    let Some(p4k) = p4k() else { return };
+    let dcb = db_bytes(&p4k);
+    let db = Database::from_bytes(&dcb).unwrap();
+    let index = EntityIndex::new(&db);
+    let helmet = clothing_params(&db, index.find_record("kap_combat_light_helmet_02_01_01").unwrap());
+    let core = clothing_params(&db, index.find_record("kap_combat_light_core_02_01_01").unwrap());
+    let shroud = zone_hash("theta_head_zone");
+    let hidden = hidden_zones(&[Worn { port: "Armor_Torso", clothing: &core }, Worn { port: "Armor_Helmet", clothing: &helmet }]);
+    assert!(!hidden[1].contains(&shroud), "the core carries the shroud's tags through their children");
+    let alone = hidden_zones(&[Worn { port: "Armor_Helmet", clothing: &helmet }]);
+    assert!(alone[0].contains(&shroud), "no torso: the shroud stays hidden");
+}

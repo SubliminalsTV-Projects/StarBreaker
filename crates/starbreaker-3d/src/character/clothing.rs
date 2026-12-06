@@ -20,6 +20,12 @@
 //! hold ([`chunk_visible`]). A hidden chunk lists nothing, so it still
 //! covers the layers below.
 //!
+//! Tags form a tree (`Tag.children`, from the `TagDatabase`): a required
+//! tag holds for an item carrying it or any tag below it. The conditions
+//! name branch tags no item carries itself (`Armor/FPS/Set/Greycat`, on
+//! 118 chunks in 4.10.3, is only ever carried as one of its children),
+//! so [`clothing_params`] gives each item its tags' ancestors too.
+//!
 //! - [`Clothing`] / [`ClothingChunk`] / [`VisibilityCondition`] /
 //!   [`PortVisibility`]: an item's layers, tags and ports, from
 //!   [`clothing_params`]; [`Worn`]: an item on its port.
@@ -40,8 +46,8 @@ pub fn zone_hash(name: &str) -> u32 {
 }
 
 /// One test of a [`VisibilityCondition`] (`SCItemClothingPortVisibilityConditionParams`).
-/// Each tag list matches a tag set holding all of its tags; an empty list
-/// matches nothing.
+/// Each tag list matches a tag set holding all of its tags (an item's tags
+/// include their ancestors); an empty list matches nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PortVisibility {
     /// The ports whose items are tested; none: the tags of everything worn.
@@ -78,7 +84,8 @@ pub struct Clothing {
     pub chunks: Vec<ClothingChunk>,
     /// Item ports this item hides (`Head_ItemPort`, …).
     pub hidden_ports: Vec<String>,
-    /// The item's tags: the entity's `tags` and the clothing's `OverlayTags`.
+    /// The item's tags: the entity's `tags` and the clothing's `OverlayTags`,
+    /// each followed by its ancestors in the tag tree.
     pub tags: Vec<CigGuid>,
     /// The item ports it defines (`SItemPortContainerComponentParams`).
     pub ports: Vec<String>,
@@ -243,7 +250,34 @@ pub fn clothing_params(db: &Database, record: &Record) -> Clothing {
             clothing.chunks.push(ClothingChunk { zone, layer, visible_layers, conditions });
         }
     }
+    clothing.tags = with_ancestors(std::mem::take(&mut clothing.tags), &tag_parents(db));
     clothing
+}
+
+/// Every tag's parent: the `Tag` whose `children` list it.
+fn tag_parents(db: &Database) -> HashMap<CigGuid, CigGuid> {
+    let mut parents = HashMap::new();
+    for tag in db.records_by_type_name("Tag") {
+        for child in query(db, tag, "children").iter().flat_map(values).filter_map(tag_id) {
+            parents.insert(child, tag.id);
+        }
+    }
+    parents
+}
+
+/// `tags`, each followed by its ancestors, without repeats.
+fn with_ancestors(tags: Vec<CigGuid>, parents: &HashMap<CigGuid, CigGuid>) -> Vec<CigGuid> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(tags.len());
+    for tag in tags {
+        let mut next = Some(tag);
+        // An ancestor already seen brings its own ancestors with it.
+        while let Some(t) = next.filter(|t| seen.insert(*t)) {
+            out.push(t);
+            next = parents.get(&t).copied();
+        }
+    }
+    out
 }
 
 fn condition(v: &Value<'_>) -> VisibilityCondition {
