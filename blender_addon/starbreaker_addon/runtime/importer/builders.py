@@ -31,6 +31,8 @@ from .layer_blend_ao import apply_layer_blend_ao
 from .layer_blend_cloth import apply_layer_blend_cloth
 from .layer_blend_glow import apply_layer_blend_glow
 from .layer_blend_decals import apply_layer_blend_decals
+from .layer_blend_wear import layer_wear_alphas, stacked_wear
+from .layer_blend_cloth import _blend_channels as layer_blend_channels
 
 try:
     from mathutils import kdtree as _mathutils_kdtree
@@ -2537,7 +2539,10 @@ class BuildersMixin:
             nodes, submaterial, x=-280, y=-780
         )
         layer_roughness_target = _input_socket(layered_group, "Layer Roughness")
-        layer_blend_roughness = build_layer_blend_roughness(self, nodes, submaterial)
+        # LayerBlend_V2 wears each layer by its own alpha (layer_blend_wear); the generic Wear Factor
+        # above stays unlinked for it.
+        wear_alphas = layer_wear_alphas(self, nodes, submaterial)
+        layer_blend_roughness = build_layer_blend_roughness(self, nodes, submaterial, wear_alphas)
         if layer_blend_roughness is not None:
             base_roughness_source, wear_roughness_source = layer_blend_roughness
             if base_roughness_target is not None:
@@ -2560,9 +2565,14 @@ class BuildersMixin:
                 links.new(roughness_output, target)
 
         hal = hal_shift_sockets(self, nodes, submaterial) if submaterial.shader_family == "LayerBlend_V2" else None
-        apply_layer_blend_color(self, nodes, submaterial, palette, wear_factor_socket, principled_group,
+        apply_layer_blend_color(self, nodes, submaterial, palette, wear_alphas, principled_group,
             (lambda color: hal_shift(nodes, hal, color)) if hal is not None else None)
-        apply_layer_blend_decals(self, nodes, submaterial, wear_factor_socket, principled_group)
+        decal_wear = None
+        if wear_alphas is not None:
+            tokens = {token.upper() for token in submaterial.decoded_feature_flags.tokens}
+            channels = layer_blend_channels(self, nodes, submaterial) if "BLEND_MAP" in tokens else None
+            decal_wear = stacked_wear(nodes, wear_alphas, channels)
+        apply_layer_blend_decals(self, nodes, submaterial, decal_wear, principled_group)
         apply_layer_blend_glow(self, nodes, submaterial, palette, principled_group,
             (lambda color: hal_shift(nodes, hal, color)) if hal is not None else None)
         apply_layer_blend_iridescence(self, nodes, submaterial, principled_group)

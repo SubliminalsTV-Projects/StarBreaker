@@ -28,9 +28,10 @@ class LayerBlendColorTests(unittest.TestCase):
             texture_slots=[SimpleNamespace(role="blend_mask", export_path="mask")], public_params={})
         surface = self._surface(image.id_data)
         with patch.object(module, "_blend_layers", return_value=((.1,) * 3, (.2,) * 3)) as blend:
-            self.assertTrue(module.apply_layer_blend_color(importer, nodes, record, None, .5, surface))
+            self.assertTrue(module.apply_layer_blend_color(importer, nodes, record, None, [.5] * 4, surface))
             self.assertEqual(blend.call_args_list[0].args[2], [None, *layers[:3]])
-            self.assertEqual(blend.call_args_list[1].args[2], [None, *layers[3:]])
+            self.assertEqual(blend.call_args_list[0].args[7], [None, *layers[3:]])
+            self.assertEqual(blend.call_args_list[0].args[8], [.5] * 4)
 
     def test_surface_takes_albedo_and_f0_with_no_metallic(self):
         # The lighting takes Albedo and Reflectance as they are: Base Color = Albedo, Metallic 0, F0 = Reflectance.
@@ -76,7 +77,7 @@ class LayerBlendColorTests(unittest.TestCase):
         surface = self._surface()
         values = {id(base): ((.02, .02, .02), (.9, .9, .9)), id(wear): ((.2, .2, .2), (.5, .5, .5))}
         with patch.object(module, "_layer_color", side_effect=lambda importer, nodes, layer, palette, row, hal_shift=None: values[id(layer)]):
-            self.assertTrue(module.apply_layer_blend_color(None, None, record, None, 0.0, surface))
+            self.assertTrue(module.apply_layer_blend_color(None, None, record, None, [0.0] * 4, surface))
         self.assertEqual(surface.inputs["Base Color"].default_value, (.02, .02, .02, 1.0))
         self.assertEqual(surface.inputs["F0"].default_value, (.9, .9, .9, 1.0))
         record.layer_manifest = [SimpleNamespace(name="BaseLayer1"), SimpleNamespace(name="BaseLayer2")]
@@ -96,7 +97,7 @@ class LayerBlendColorTests(unittest.TestCase):
             return (.5, .5, .5), (.5, .5, .5)
 
         with patch.object(module, "_layer_color", side_effect=layer_color):
-            self.assertTrue(module.apply_layer_blend_color(None, None, record, None, 0.5, self._surface(), hal))
+            self.assertTrue(module.apply_layer_blend_color(None, None, record, None, [0.5] * 4, self._surface(), hal))
         self.assertEqual(seen, {"BaseLayer1": hal, "WearLayer1": None})
 
     def test_omitted_layer_preserves_remaining_mask_positions(self):
@@ -189,6 +190,30 @@ class LayerBlendColorTests(unittest.TestCase):
         albedo, f0 = module._blend_layers(importer, None, layers, mask, None, 0)
         self.assertAlmostEqual(albedo[0], sum(w * a for w, a in zip(weights, albedos)))
         self.assertAlmostEqual(f0[0], sum(w * f for w, f in zip(weights, f0s)))
+
+    def test_each_layer_wears_by_its_own_alpha_before_the_stack(self):
+        # BlendLayers_BranchGradWear: base i weighs layerAlpha[i] * (1 - b_i), wear i layerAlpha[i] * b_i.
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
+
+        def layer(a, f):
+            return SimpleNamespace(layer_snapshot={"diffuse": [a] * 3, "specular": [f] * 3},
+                tint_color=None, palette_channel=None, diffuse_export_path=None)
+        bases = [layer(a, f) for a, f in ((.1, .04), (.5, .8), (.2, .3), (.9, .6))]
+        wears = [layer(a, f) for a, f in ((.7, .2), (.0, .1), (.4, .9), (.3, .05))]
+        alphas = (.6, None, .25, 1.0)
+        mask = (.3, .6, .25)
+        weights, left = [], 1.0
+        for channel in (*mask, 1.0):
+            weights.append(channel * left)
+            left -= weights[-1]
+        albedo, f0 = module._blend_layers(importer, None, bases, mask, None, 0, None, wears, list(alphas))
+        expect_albedo = expect_f0 = 0.0
+        for w, base, wear, b in zip(weights, bases, wears, alphas):
+            b = b or 0.0
+            expect_albedo += w * ((1 - b) * base.layer_snapshot["diffuse"][0] + b * wear.layer_snapshot["diffuse"][0])
+            expect_f0 += w * ((1 - b) * base.layer_snapshot["specular"][0] + b * wear.layer_snapshot["specular"][0])
+        self.assertAlmostEqual(albedo[0], expect_albedo)
+        self.assertAlmostEqual(f0[0], expect_f0)
 
     def test_metal_keeps_its_dark_albedo_and_colored_f0(self):
         # A metal is dark Albedo + bright, coloured Reflectance; nothing moves the F0 into the base colour.

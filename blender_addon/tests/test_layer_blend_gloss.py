@@ -93,6 +93,17 @@ SHARED_GLOSS = SimpleNamespace(derived_from_texture_identity="ddna_normal", deri
 
 
 class LayerBlendGlossTests(unittest.TestCase):
+    def test_each_layer_wears_by_its_own_alpha(self):
+        # BlendLayers_BranchGradWear: smoothness_i = lerp(base_i, wear_i, b_i), then the stack, then 1 - s.
+        def alpha(value):
+            socket = Socket()
+            socket.default_value = value
+            return socket
+        base, wear = module.build_layer_blend_roughness(
+            Importer((.5, 0, 0)), Nodes(), material(), [alpha(.5), None, alpha(1.0), None])
+        self.assertIsNone(wear)
+        self.assertAlmostEqual(base.value(), 1 - (.5 * .96 * (.5 * 1.0 + .5 * 0.0) + .5 * .96 * .55))
+
     def test_sparse_named_layers_do_not_promote_wear_into_base(self):
         record = material()
         record.layer_manifest = [layer for layer in record.layer_manifest if layer.name not in ("BaseLayer1", "WearLayer1")]

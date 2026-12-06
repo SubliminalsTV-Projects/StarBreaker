@@ -6,6 +6,10 @@ layers by their stacked blend weights, and the lighting takes both colours as th
 metallic term: a metal is a layer with a dark Albedo and a bright, coloured Reflectance. The surface
 gets Base Color = Albedo, Metallic 0 and the F0 colour, which the Runtime Principled group turns into
 IOR, Specular Tint and level (``engine_f0``).
+
+Wear is per layer: ``BlendLayers_BranchGradWear`` weighs base layer i by ``layerAlpha[i] * (1 -
+blendAlpha_i)`` and wear layer i by ``layerAlpha[i] * blendAlpha_i``, so each layer is
+``lerp(base_i, wear_i, blendAlpha_i)`` before the stack (``layer_blend_wear``).
 """
 
 from __future__ import annotations
@@ -91,14 +95,31 @@ def _layer_color(importer, nodes, layer, palette, row, hal_shift=None):
     return color, reflectance
 
 
-def _blend_layers(importer, nodes, layers, channels, palette, row, hal_shift=None):
+def _worn_color(importer, nodes, base, wear, alpha, palette, row, hal_shift=None):
+    """One layer's (Albedo, Reflectance): ``lerp(base, wear, blendAlpha)``.
+
+    Wear layers skip the HAL: ``BlendLayers_BranchGradWear`` runs ``Layer_ApplyLayerEffects`` on base
+    layers only. A missing alpha (or 0) leaves the base layer alone.
+    """
+    albedo, reflectance = _layer_color(importer, nodes, base, palette, row, hal_shift)
+    if wear is None or alpha is None or (isinstance(alpha, (int, float)) and alpha <= 0.0):
+        return albedo, reflectance
+    wear_albedo, wear_reflectance = _layer_color(importer, nodes, wear, palette, row - 1000)
+    return _color_mix(nodes, alpha, albedo, wear_albedo), _color_mix(nodes, alpha, reflectance, wear_reflectance)
+
+
+def _blend_layers(importer, nodes, layers, channels, palette, row, hal_shift=None, wear_layers=None, wear_alphas=None):
     """(Albedo, Reflectance) of the four-layer stack.
 
     ``GetLayerAlpha`` gives layer i the weight blendMap[i] x (1 - the weights above it), layer 4 the
     rest, and ``LayerAttribs_MultiplyAdd`` sums Albedo and Reflectance by those weights: the same as
-    lerping from layer 4 up to layer 1 by each layer's blend channel.
+    lerping from layer 4 up to layer 1 by each layer's blend channel. Each layer is first worn by its
+    own alpha (:func:`_worn_color`).
     """
-    values = [_layer_color(importer, nodes, layer, palette, row - i * 220, hal_shift) if layer is not None else None for i, layer in enumerate(layers)]
+    wear_layers = wear_layers or [None] * 4
+    wear_alphas = wear_alphas or [None] * 4
+    values = [_worn_color(importer, nodes, layer, wear_layers[i], wear_alphas[i], palette, row - i * 220, hal_shift)
+              if layer is not None else None for i, layer in enumerate(layers)]
     albedo, reflectance = values[3]
     for index in (2, 1, 0):
         if values[index] is None:
@@ -108,19 +129,17 @@ def _blend_layers(importer, nodes, layers, channels, palette, row, hal_shift=Non
     return albedo, reflectance
 
 
-def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_factor, principled, hal_shift=None):
+def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_alphas, principled, hal_shift=None):
+    """Drive Base Color and F0; ``wear_alphas`` holds each base layer's ``blendAlpha`` (or None)."""
     if submaterial.shader_family != "LayerBlend_V2":
         return False
     indexed = {layer.name: layer for layer in submaterial.layer_manifest}
     base_layers = [indexed.get(f"BaseLayer{i}") for i in range(1, 5)]
     wear_layers = [indexed.get(f"WearLayer{i}") for i in range(1, 5)]
+    alphas = list(wear_alphas) if wear_alphas is not None else [None] * 4
     if base_layers[0] is not None and all(layer is None for layer in base_layers[1:]):
         # One layer and no blend map: the engine shades BaseLayer1 alone, by the same rules.
-        albedo, reflectance = _layer_color(importer, nodes, base_layers[0], palette, -2200, hal_shift)
-        wear = None
-        if wear_factor is not None and wear_layers[0] is not None:
-            # Wear layers skip the HAL: BlendLayers_BranchGradWear runs Layer_ApplyLayerEffects on base layers only.
-            wear = _layer_color(importer, nodes, wear_layers[0], palette, -3200)
+        albedo, reflectance = _worn_color(importer, nodes, base_layers[0], wear_layers[0], alphas[0], palette, -2200, hal_shift)
     else:
         if base_layers[3] is None:
             return False
@@ -135,14 +154,8 @@ def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_factor, 
         separate.id_data.links.new(image.outputs[0], separate.inputs[0])
         importer._apply_uv_tiling(nodes, separate.id_data.links, image,
             float(submaterial.public_params.get("BlendMapTiling", 1.0)), x=-2000, y=-500)
-        albedo, reflectance = _blend_layers(importer, nodes, base_layers, separate.outputs, palette, -2200, hal_shift)
-        wear = None
-        if wear_factor is not None and wear_layers[3] is not None:
-            wear = _blend_layers(importer, nodes, wear_layers, separate.outputs, palette, -3200)
-    if wear is not None:
-        wear_albedo, wear_reflectance = wear
-        albedo = _color_mix(nodes, wear_factor, albedo, wear_albedo)
-        reflectance = _color_mix(nodes, wear_factor, reflectance, wear_reflectance)
+        albedo, reflectance = _blend_layers(importer, nodes, base_layers, separate.outputs, palette, -2200, hal_shift,
+            wear_layers, alphas)
     for name, value in (("Base Color", albedo), ("Metallic", 0.0), ("F0", reflectance), ("Use F0", 1.0)):
         _set_input(principled, name, value)
     return True

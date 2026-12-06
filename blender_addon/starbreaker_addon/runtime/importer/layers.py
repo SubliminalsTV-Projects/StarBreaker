@@ -45,6 +45,7 @@ from ..record_utils import (
     _submaterial_texture_reference,
 )
 from .layer_blend_color import layer_tint_targets
+from .layer_blend_wear import layer_wear_alpha
 from .types import LayerSurfaceSockets, SocketRef, StencilOverlaySockets
 
 
@@ -605,6 +606,12 @@ class LayersMixin:
         # layer's TexSlot8 blend map thresholds max(WearBlendBase, instance
         # wear) minus the vertex-alpha wear. ``falloff`` / ``remap_start``
         # give one layer's own wear alpha (LayerBlend_V2 computes one per layer).
+        if submaterial.shader_family == "LayerBlend_V2":
+            # LayerBlend wears by its own WearMap and wearAmt (layer_blend_wear), one alpha per layer.
+            if falloff is None:
+                return None
+            return layer_wear_alpha(self, nodes, submaterial, x=x, y=y, falloff=falloff,
+                remap_start=0.0 if remap_start is None else remap_start)
         primary_layer = submaterial.layer_manifest[0] if submaterial.layer_manifest else None
         params = primary_layer_wear_params(primary_layer)
         if params is None:

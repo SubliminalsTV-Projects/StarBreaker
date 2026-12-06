@@ -6,6 +6,10 @@ Each layer's smoothness is its gloss texture x GlossMult x Shininess / 255 (``La
 material's own shared gloss map, the TexSlot3 ddna alpha (``LayerAttribs_AddMacroSurface(attribs,
 vSharedNormals, fSharedGloss, 0)``: ``Smoothness *= macroSmoothness``), before any decal. Roughness is
 1 - smoothness (ShadeLib ``GlossToRoughness``).
+
+Given each base layer's wear alpha (``layer_blend_wear``), each layer's smoothness is first
+``lerp(base_i, wear_i, blendAlpha_i)``, as ``BlendLayers_BranchGradWear`` weighs it, and the one
+worn roughness comes back as the base with no separate wear roughness.
 """
 
 from __future__ import annotations
@@ -75,8 +79,26 @@ def _roughness(importer, nodes, smoothness, shared, row):
     return importer._invert_value_socket(nodes, smoothness, x=-100, y=row)
 
 
-def _blend(importer, nodes, layers, channels, row, shared):
-    values = [_layer_smoothness(importer, nodes, layer, row - index * 180) if layer is not None else None for index, layer in enumerate(layers)]
+def _worn_smoothness(importer, nodes, base, wear, alpha, row):
+    smoothness = _layer_smoothness(importer, nodes, base, row)
+    if wear is None or alpha is None:
+        return smoothness
+    worn = _layer_smoothness(importer, nodes, wear, row - 800)
+    mix = nodes.new("ShaderNodeMix")
+    mix.data_type = "FLOAT"
+    mix.label = "StarBreaker LayerBlend Gloss Wear"
+    links = mix.id_data.links
+    links.new(alpha, mix.inputs[0])
+    links.new(smoothness, mix.inputs[2])
+    links.new(worn, mix.inputs[3])
+    return mix.outputs[0]
+
+
+def _blend(importer, nodes, layers, channels, row, shared, wear_layers=None, wear_alphas=None):
+    wear_layers = wear_layers or [None] * 4
+    wear_alphas = wear_alphas or [None] * 4
+    values = [_worn_smoothness(importer, nodes, layer, wear_layers[index], wear_alphas[index], row - index * 180)
+              if layer is not None else None for index, layer in enumerate(layers)]
     result = values[3]
     for index in (2, 1, 0):
         if values[index] is None:
@@ -92,7 +114,8 @@ def _blend(importer, nodes, layers, channels, row, shared):
     return _roughness(importer, nodes, result, shared, row)
 
 
-def build_layer_blend_roughness(importer, nodes, submaterial):
+def build_layer_blend_roughness(importer, nodes, submaterial, wear_alphas=None):
+    """(base, wear) roughness; with ``wear_alphas`` the base is worn per layer and wear is None."""
     if submaterial.shader_family != "LayerBlend_V2":
         return None
     indexed = {layer.name: layer for layer in submaterial.layer_manifest}
@@ -103,6 +126,9 @@ def build_layer_blend_roughness(importer, nodes, submaterial):
         if base_layers[0] is None:
             return None
         shared = _shared_smoothness(importer, nodes, submaterial)
+        if wear_alphas is not None:
+            worn = _worn_smoothness(importer, nodes, base_layers[0], wear_layers[0], wear_alphas[0], -1000)
+            return _roughness(importer, nodes, worn, shared, -1000), None
         base = _roughness(importer, nodes, _layer_smoothness(importer, nodes, base_layers[0], -1000), shared, -1000)
         wear = None
         if wear_layers[0] is not None:
@@ -122,6 +148,8 @@ def build_layer_blend_roughness(importer, nodes, submaterial):
     importer._apply_uv_tiling(nodes, separate.id_data.links, image,
         float(submaterial.public_params.get("BlendMapTiling", 1.0)), x=-1700, y=-500)
     shared = _shared_smoothness(importer, nodes, submaterial)
+    if wear_alphas is not None:
+        return _blend(importer, nodes, base_layers, separate.outputs, -1000, shared, wear_layers, wear_alphas), None
     base = _blend(importer, nodes, base_layers, separate.outputs, -1000, shared)
     wear = None
     if wear_layers[3] is not None:
