@@ -1387,6 +1387,100 @@ class PackageOpsTests(unittest.TestCase):
         self.assertNotIn("starbreaker_paint_variant_sidecar", package_root)
         self.assertEqual(rebuild_calls, [("livery_decal_body", "base.materials.json", "palette/rsi_scorpius")])
 
+    def test_apply_paint_to_package_root_leaves_a_loadout_childs_material_without_liveries(self) -> None:
+        # The F55 Scorched: no livery group holds the gun's material, and its magazine
+        # brings its own. The paint's variant material replaces the gun's alone.
+        @contextmanager
+        def _no_suspend(_context):
+            yield
+
+        @contextmanager
+        def _no_mode(_context):
+            yield
+
+        package_root = FakeObject("StarBreaker Gemini F55")
+        package_root.type = "EMPTY"
+        for name, sidecar in (("root", "gun.materials.json"), ("magazine", "magazine.materials.json")):
+            mesh = FakeObject(name, starbreaker_material_sidecar=sidecar)
+            mesh.type = "MESH"
+            mesh.parent = package_root
+            package_root.children.append(mesh)
+
+        fake_package = types.SimpleNamespace(
+            paints={"palette/firerats01": types.SimpleNamespace(exterior_material_sidecar="firerat.materials.json")},
+            liveries={},
+            scene=types.SimpleNamespace(root_entity=types.SimpleNamespace(material_sidecar="gun.materials.json")),
+        )
+
+        rebuild_calls: list[tuple[str, str | None]] = []
+
+        class FakeImporter:
+            def __init__(self, context, package, package_root=None, create_template_collection=True):
+                pass
+
+            def rebuild_object_materials(self, obj, palette_id):
+                rebuild_calls.append((obj.name, obj.get("starbreaker_material_sidecar")))
+                return 1
+
+        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
+        original_importer = importer_stub.PackageImporter
+        original_loader = self.package_ops._load_package_from_root
+        original_scene_instance = self.package_ops._scene_instance_from_object
+        original_suspend = self.package_ops._suspend_heavy_viewports
+        original_mode = self.package_ops._temporary_object_mode
+        try:
+            importer_stub.PackageImporter = FakeImporter
+            self.package_ops._load_package_from_root = lambda _root: fake_package
+            self.package_ops._scene_instance_from_object = lambda obj: None
+            self.package_ops._suspend_heavy_viewports = _no_suspend
+            self.package_ops._temporary_object_mode = _no_mode
+
+            applied = self.package_ops.apply_paint_to_package_root(
+                types.SimpleNamespace(),
+                package_root,
+                "palette/firerats01",
+            )
+        finally:
+            importer_stub.PackageImporter = original_importer
+            self.package_ops._load_package_from_root = original_loader
+            self.package_ops._scene_instance_from_object = original_scene_instance
+            self.package_ops._suspend_heavy_viewports = original_suspend
+            self.package_ops._temporary_object_mode = original_mode
+
+        self.assertEqual(applied, 1)
+        self.assertEqual(rebuild_calls, [("root", "firerat.materials.json")])
+        self.assertEqual(package_root.children[1].get("starbreaker_material_sidecar"), "magazine.materials.json")
+
+    def test_show_finish_parts_shows_only_the_active_finishs_parts(self) -> None:
+        # The Parallax exports every finish's own parts as children; Camo01 binds none.
+        package_root = FakeObject("StarBreaker Volt Parallax")
+        package_root.type = "EMPTY"
+        objects = {}
+        for entity in ("volt_rifle_energy_01", "Collector01:chrm_kopion_fang_01", "Black_gold01:chrm_tech_sign_triangle_01"):
+            anchor = FakeObject(entity, starbreaker_instance_json=json.dumps({"entity_name": entity}))
+            anchor.type = "EMPTY"
+            anchor.parent = package_root
+            package_root.children.append(anchor)
+            mesh = FakeObject(f"{entity}_mesh")
+            mesh.type = "MESH"
+            mesh.parent = anchor
+            anchor.children.append(mesh)
+            objects[entity] = mesh
+        package = types.SimpleNamespace(paints={
+            "palette/camo01": types.SimpleNamespace(extra_parts=()),
+            "palette/collector01": types.SimpleNamespace(extra_parts=("Collector01:chrm_kopion_fang_01",)),
+            "palette/black_gold01": types.SimpleNamespace(extra_parts=("Black_gold01:chrm_tech_sign_triangle_01",)),
+        })
+
+        self.package_ops._show_finish_parts(package, package_root, "palette/collector01")
+        self.assertFalse(objects["Collector01:chrm_kopion_fang_01"].hide_render)
+        self.assertTrue(objects["Black_gold01:chrm_tech_sign_triangle_01"].hide_render)
+        self.assertFalse(getattr(objects["volt_rifle_energy_01"], "hide_render", False))
+
+        self.package_ops._show_finish_parts(package, package_root, "palette/camo01")
+        self.assertTrue(objects["Collector01:chrm_kopion_fang_01"].hide_render)
+        self.assertTrue(objects["Black_gold01:chrm_tech_sign_triangle_01"].hide_viewport)
+
     def test_apply_livery_to_package_root_exits_active_paint_variant(self) -> None:
         @contextmanager
         def _no_suspend(_context):

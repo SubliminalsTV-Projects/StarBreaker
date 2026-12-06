@@ -347,6 +347,8 @@ def refresh_materials_for_package_root(
                     )
         if palette_id is not None:
             package_root[PROP_PALETTE_ID] = palette_id
+        if target_objects is None:
+            _show_finish_parts(package, package_root, _string_prop(package_root, PROP_PALETTE_ID))
     if needs_view_layer_update:
         view_layer = getattr(context, "view_layer", None)
         update = getattr(view_layer, "update", None)
@@ -503,6 +505,7 @@ class MaterialRefreshSession:
                 flush_orphans()
             if self.palette_id is not None:
                 self.package_root[PROP_PALETTE_ID] = self.palette_id
+            _show_finish_parts(self.package, self.package_root, _string_prop(self.package_root, PROP_PALETTE_ID))
             if engine_glow_control_enabled(self.package_root):
                 apply_engine_glow_to_package_root(self.package_root, engine_glow_strength(self.package_root))
             if shared_glow_control_enabled(self.package_root):
@@ -843,7 +846,9 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
     active_paint_sidecar = _string_prop(package_root, PROP_PAINT_VARIANT_SIDECAR)
     if target_sidecar is None and active_paint_sidecar is None:
         # No paint-variant sidecar is active or requested: fast palette-only path.
-        return apply_palette_to_package_root(context, package_root, palette_id)
+        applied = apply_palette_to_package_root(context, package_root, palette_id)
+        _show_finish_parts(package, package_root, palette_id)
+        return applied
 
     # Determine which objects are currently exterior so we know what to rebuild.
     # We check against both the original livery sidecars AND any previously-active
@@ -851,6 +856,11 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
     effective_exterior = _effective_exterior_material_sidecars(package, package_root)
     base_exterior = _exterior_material_sidecars(package)
     check_sidecars = effective_exterior or base_exterior
+    root_sidecar = package.scene.root_entity.material_sidecar
+    if check_sidecars is None and root_sidecar:
+        # No livery group holds the root's material. A paint replaces that material
+        # only, not the one a loadout child brings (the F55 Scorched's magazine).
+        check_sidecars = {root_sidecar}
 
     importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
     applied = 0
@@ -876,6 +886,7 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
     else:
         package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
     package_root[PROP_PALETTE_ID] = palette_id
+    _show_finish_parts(package, package_root, palette_id)
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
     return applied
@@ -917,6 +928,7 @@ def apply_livery_to_package_root(context: bpy.types.Context, package_root: bpy.t
             package.scene.root_entity.palette_id,
         ) or ""
         package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
+        _show_finish_parts(package, package_root, None)
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
     return applied
@@ -1042,6 +1054,36 @@ def _scene_instance_from_object(obj: bpy.types.Object) -> SceneInstanceRecord | 
         return SceneInstanceRecord.from_value(json.loads(payload))
     except (json.JSONDecodeError, ValueError, TypeError):
         return None
+
+
+def _finish_part_entity_name(obj: bpy.types.Object) -> str | None:
+    """The scene entity an object belongs to: its own record's, else its nearest parent's."""
+    while obj is not None:
+        instance = _scene_instance_from_object(obj)
+        if instance is not None:
+            return instance.entity_name
+        obj = getattr(obj, "parent", None)
+    return None
+
+
+def _show_finish_parts(package: PackageBundle, package_root: bpy.types.Object, palette_id: str | None) -> None:
+    """Show the parts a finish binds (paints.json ``extra_parts``) only with that finish.
+
+    Every finish's own parts (a collector shell, a charm) are exported as children of
+    the one package; the others' must not draw on this finish.
+    """
+    paints = getattr(package, "paints", None) or {}
+    parts = {name for variant in paints.values() for name in getattr(variant, "extra_parts", ())}
+    if not parts:
+        return
+    variant = paints.get(palette_id) if palette_id else None
+    shown = set(getattr(variant, "extra_parts", ()))
+    for obj in _iter_package_objects(package_root):
+        name = _finish_part_entity_name(obj)
+        if name in parts:
+            hidden = name not in shown
+            obj.hide_render = hidden
+            obj.hide_viewport = hidden
 
 
 def _iter_package_objects(package_root: bpy.types.Object) -> list[bpy.types.Object]:

@@ -784,6 +784,8 @@ class PaintVariantRecord:
     exterior_material_sidecar: str | None
     subgeometry_tag: str | None = None
     display_name: str | None = None
+    # Children only this finish binds (a collector shell, a charm), by entity name.
+    extra_parts: tuple[str, ...] = ()
 
     @classmethod
     def from_value(cls, value: Any) -> PaintVariantRecord | None:
@@ -796,6 +798,7 @@ class PaintVariantRecord:
             exterior_material_sidecar=_normalize_relative_path(_as_str(data.get("exterior_material_sidecar"))),
             subgeometry_tag=_as_str(data.get("subgeometry_tag")),
             display_name=_as_str(data.get("display_name")),
+            extra_parts=tuple(name for name in (data.get("extra_parts") or []) if isinstance(name, str) and name),
         )
 
 
