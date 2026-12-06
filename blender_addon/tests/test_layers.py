@@ -70,6 +70,7 @@ from starbreaker_addon.runtime.importer.builders import (
 )
 from starbreaker_addon.runtime.importer.layers import (
     _detail_strength_or_zero,
+    _manifest_layer_finish,
     _manifest_layer_tint,
     _stencil_override_selection,
 )
@@ -227,6 +228,54 @@ class LayerDetailTests(unittest.TestCase):
     def test_manifest_layer_tint_keeps_tint_without_diffuse(self) -> None:
         layer = types.SimpleNamespace(tint_color=(0.5, 0.5, 0.5), layer_snapshot={})
         self.assertEqual(_manifest_layer_tint(layer), (0.5, 0.5, 0.5))
+
+    @staticmethod
+    def _hs_layer(name: str, mode: str, channel: str | None = "primary", metallic: float = 1.0):
+        return types.SimpleNamespace(
+            name=name,
+            palette_channel=types.SimpleNamespace(name=channel) if channel else None,
+            tint_color=(0.5, 0.25, 1.0),
+            layer_snapshot={"diffuse": [0.2, 0.4, 0.8], "specular": [0.8, 0.8, 0.8], "metallic": metallic},
+            resolved_material={"authored_public_params": [{"name": "TintMode", "value": mode}]},
+        )
+
+    def test_hard_surface_tint_mode_picks_what_the_layer_tint_reaches(self) -> None:
+        # Layer.cfxb TintMode: Diffuse and Specular = 0, Diffuse only = 1, Specular only = 2.
+        both = _manifest_layer_finish(self._hs_layer("Primary", "0", channel=None))
+        self.assertEqual(both["tint_color"], (0.1, 0.1, 0.8))
+        self.assertEqual(both["specular_color"], (0.4, 0.2, 0.8))
+        diffuse_only = _manifest_layer_finish(self._hs_layer("Primary", "1", channel=None))
+        self.assertEqual(diffuse_only["tint_color"], (0.1, 0.1, 0.8))
+        self.assertEqual(diffuse_only["specular_color"], (0.8, 0.8, 0.8))
+        specular_only = _manifest_layer_finish(self._hs_layer("Primary", "2", channel=None))
+        self.assertEqual(specular_only["tint_color"], (0.2, 0.4, 0.8))
+        self.assertEqual(specular_only["specular_color"], (0.4, 0.2, 0.8))
+
+    def test_hard_surface_palette_follows_the_tint_mode_bits(self) -> None:
+        # ApplyPaletteParams: tintDiffuse tints the albedo, tintSpecular replaces the layer specular.
+        diffuse_only = _manifest_layer_finish(self._hs_layer("Primary", "1"))
+        self.assertEqual(diffuse_only["palette_channel"], "primary")
+        self.assertTrue(diffuse_only["palette_tints_albedo"])
+        self.assertFalse(diffuse_only["palette_tints_reflectance"])
+        self.assertEqual(diffuse_only["specular_color"], (0.8, 0.8, 0.8))
+        specular_only = _manifest_layer_finish(self._hs_layer("Wear", "2"))
+        self.assertFalse(specular_only["palette_tints_albedo"])
+        self.assertTrue(specular_only["palette_tints_reflectance"])
+        self.assertEqual(specular_only["specular_color"], (0.8, 0.8, 0.8))
+
+    def test_hard_surface_secondary_takes_no_palette(self) -> None:
+        # Secondary runs LayerAttribs_ApplyTints: its own tint, no palette.
+        secondary = _manifest_layer_finish(self._hs_layer("Secondary", "0", metallic=0.0))
+        self.assertIsNone(secondary["palette_channel"])
+        self.assertEqual(secondary["specular_color"], (0.4, 0.2, 0.8))
+        self.assertAlmostEqual(secondary["specular_value"], (0.4 + 0.2 + 0.8) / 3)
+
+    def test_hard_surface_palette_dielectric_takes_its_f0_from_the_palette(self) -> None:
+        self.assertEqual(_manifest_layer_finish(self._hs_layer("Primary", "0", metallic=0.0))["specular_value"], 0.0)
+        # without the tintSpecular bit the layer keeps its own specular
+        self.assertAlmostEqual(
+            _manifest_layer_finish(self._hs_layer("Primary", "1", metallic=0.0))["specular_value"], 0.8
+        )
 
     def test_clamp_unit_float(self) -> None:
         self.assertEqual(_clamp_unit_float(-0.5), 0.0)

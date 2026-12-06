@@ -44,6 +44,7 @@ from ..record_utils import (
     _resolved_submaterial_palette_color,
     _submaterial_texture_reference,
 )
+from .layer_blend_color import layer_tint_targets
 from .types import LayerSurfaceSockets, SocketRef, StencilOverlaySockets
 
 
@@ -105,6 +106,38 @@ def _manifest_layer_tint(layer: LayerManifestEntry) -> tuple[float, float, float
     return tuple(round(float(t) * float(d), 6) for t, d in zip(tint, diffuse))
 
 
+def _manifest_layer_finish(layer: LayerManifestEntry) -> dict[str, Any]:
+    """A HardSurface layer's inputs to the layer surface group, by the engine's tint path.
+
+    Primary and Wear run LayerAttribs_ApplyTintsAndPalette, Secondary runs LayerAttribs_ApplyTints (no
+    palette). The layer's TintMode (Layer.cfxb: Diffuse and Specular = 0, Diffuse only = 1, Specular
+    only = 2) decides what its tint is folded into, and which of ApplyPaletteParams' tintDiffuse /
+    tintSpecular bits the palette gets: the palette colour tints the albedo, the palette specular
+    replaces the layer specular.
+    """
+    tints_albedo, tints_reflectance = layer_tint_targets(layer)
+    channel = (
+        layer.palette_channel.name
+        if layer.palette_channel is not None and (layer.name or "").lower() != "secondary"
+        else None
+    )
+    palette_specular = channel is not None and tints_reflectance
+    metallic = _layer_snapshot_float(layer, "metallic")
+    specular = _layer_snapshot_triplet(layer, "specular")
+    if specular is not None and layer.tint_color is not None and tints_reflectance and not palette_specular:
+        specular = tuple(round(float(s) * float(t), 6) for s, t in zip(specular, layer.tint_color))
+    return {
+        "palette_channel": channel,
+        "palette_tints_albedo": tints_albedo,
+        "palette_tints_reflectance": tints_reflectance,
+        "tint_color": _manifest_layer_tint(layer) if tints_albedo else _layer_snapshot_triplet(layer, "diffuse"),
+        "metallic": metallic,
+        "specular_color": specular,
+        # a palette-routed dielectric takes its F0 from the palette finish, not from (1,1,1) sentinels
+        "specular_value": 0.0 if palette_specular and metallic < 0.5 else (_mean_triplet(specular) or 0.0),
+    }
+
+
 class LayersMixin:
     """Layer/wear/detail/stencil/iridescence wiring for ``PackageImporter``."""
 
@@ -163,18 +196,11 @@ class LayersMixin:
         roughness = self._roughness_socket_for_layer_surface(
             nodes, normal_ref, x=x + 180, y=y - 560
         )
-        layer_channel_name = (
-            layer.palette_channel.name if layer.palette_channel is not None else None
-        )
-        metallic_value = _layer_snapshot_float(layer, "metallic")
-        specular_color = _layer_snapshot_triplet(layer, "specular")
-        # Palette-routed dielectric layers should source their F0 from the palette
-        # finish, not from authored layer sentinels like (1,1,1).
-        specular_value = (
-            0.0
-            if layer_channel_name is not None and metallic_value < 0.5
-            else (_mean_triplet(specular_color) or 0.0)
-        )
+        finish = _manifest_layer_finish(layer)
+        layer_channel_name = finish["palette_channel"]
+        metallic_value = finish["metallic"]
+        specular_color = finish["specular_color"]
+        specular_value = finish["specular_value"]
         return self._connect_layer_surface_group(
             nodes,
             links,
@@ -194,16 +220,19 @@ class LayersMixin:
                 0.0, min(1.0, _float_layer_public_param(layer, "DetailGloss"))
             ),
             detail_bump_strength=max(0.0, _float_layer_public_param(layer, "DetailBump")),
-            tint_color=_manifest_layer_tint(layer),
+            tint_color=finish["tint_color"],
             palette=palette,
             palette_channel_name=layer_channel_name,
             palette_finish_channel_name=layer_channel_name,
             palette_glossiness=palette_finish_glossiness_factor(palette, layer_channel_name),
             specular_value=specular_value,
-            palette_specular_value=_mean_triplet(
-                palette_finish_specular(palette, layer_channel_name)
-            )
-            or 0.0,
+            palette_specular_value=(
+                _mean_triplet(palette_finish_specular(palette, layer_channel_name)) or 0.0
+                if finish["palette_tints_reflectance"]
+                else 0.0
+            ),
+            palette_tints_albedo=finish["palette_tints_albedo"],
+            palette_tints_reflectance=finish["palette_tints_reflectance"],
             metallic_value=metallic_value,
             specular_color=specular_color,
             x=x + 420,
@@ -235,6 +264,8 @@ class LayersMixin:
         specular_color: tuple[float, float, float] | None,
         specular_socket: Any = None,
         metallic_socket: Any = None,
+        palette_tints_albedo: bool = True,
+        palette_tints_reflectance: bool = True,
         x: int,
         y: int,
         label: str,
@@ -292,15 +323,19 @@ class LayersMixin:
         palette_specular_socket = None
         palette_specular_tint_socket = None
         if palette is not None and palette_channel_name is not None:
-            palette_color_socket = self._palette_color_socket(
-                nodes, palette, palette_channel_name, x=x - 220, y=y - 160
-            )
+            # ApplyPaletteParams: tintDiffuse tints the albedo, tintSpecular replaces the layer specular
+            if palette_tints_albedo:
+                palette_color_socket = self._palette_color_socket(
+                    nodes, palette, palette_channel_name, x=x - 220, y=y - 160
+                )
             finish_channel_name = palette_finish_channel_name or palette_channel_name
             palette_gloss_socket = self._palette_glossiness_socket(
                 nodes, palette, finish_channel_name, x=x - 220, y=y - 320
             )
-            palette_specular_color = self._palette_specular_socket(
-                nodes, palette, finish_channel_name, x=x - 220, y=y - 480
+            palette_specular_color = (
+                self._palette_specular_socket(nodes, palette, finish_channel_name, x=x - 220, y=y - 480)
+                if palette_tints_reflectance
+                else None
             )
             if palette_specular_color is not None:
                 palette_specular_tint_socket = palette_specular_color
