@@ -222,6 +222,11 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(instance.local_transform_sc[3], (1.0, 2.0, 3.0, 1.0))
         self.assertTrue(instance.resolved_no_rotation)
 
+    def test_scene_instance_record_parses_geometry_wear(self) -> None:
+        self.assertAlmostEqual(SceneInstanceRecord.from_value({"entity_name": "a", "geometry_wear": 0.15}).geometry_wear, 0.15)
+        self.assertIsNone(SceneInstanceRecord.from_value({"entity_name": "a", "geometry_wear": None}).geometry_wear)
+        self.assertIsNone(SceneInstanceRecord.from_value({"entity_name": "a"}).geometry_wear)
+
     def test_interior_container_parses_child_parent_fields(self) -> None:
         interior = InteriorContainerRecord.from_value(
             {

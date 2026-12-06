@@ -226,6 +226,31 @@ class InstantiateSceneInstanceTests(unittest.TestCase):
         })
         self.assertEqual(missing, set())
 
+    def test_geometry_wear_is_stamped_per_object_from_scene_json(self) -> None:
+        orchestration = self.orchestration
+        prop = orchestration.PROP_GEOMETRY_WEAR
+        records = []
+        for name, wear in (("torso", 0.15), ("legs", 0.2), ("crate", None)):
+            record = orchestration.SceneInstanceRecord()  # the manifest is stubbed here
+            record.entity_name, record.geometry_wear = name, wear
+            records.append(record)
+        importer = SimpleNamespace(package=SimpleNamespace(scene=SimpleNamespace(children=records)))
+        mixin = orchestration.OrchestrationMixin
+        importer._geometry_wear_by_entity = lambda: mixin._geometry_wear_by_entity(importer)
+        objects = {}
+        string_prop = orchestration._string_prop
+        self.addCleanup(setattr, orchestration, "_string_prop", string_prop)
+        orchestration._string_prop = lambda obj, key: obj.get(key) or None
+        for name in ("torso", "legs", "crate"):
+            obj = _FakeObject(name, None)
+            obj[orchestration.PROP_ENTITY_NAME] = name
+            obj[prop] = 0.9  # stale value from an earlier import
+            objects[name] = obj
+            mixin._store_object_geometry_wear(importer, obj)
+        self.assertAlmostEqual(objects["torso"][prop], 0.15)
+        self.assertAlmostEqual(objects["legs"][prop], 0.2)
+        self.assertNotIn(prop, objects["crate"])
+
     def test_gltf_transform_basis_uses_direct_matrix_payload(self) -> None:
         linked: list[object] = []
 

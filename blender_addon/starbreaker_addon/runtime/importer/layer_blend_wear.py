@@ -18,8 +18,12 @@ with the base layer's ``WearDirtBlendFalloff`` and shading model, and weighs bas
 
 The add-on reuses the ``StarBreaker Wear Input`` group's ``CalcBlendAlpha`` and remap: Wear Blend
 Base 0, no vertex colours, and ``wearAmt`` fed in as the Instance Wear. ``objectWear`` is the scene's
-wear strength. The vertex colour is a BYTE_COLOR attribute, read through the sRGB curve, so the raw
-byte is recovered first (as ``layer_blend_ao`` does for the blue channel).
+wear strength, or, with the scene's Geometry Wear toggle (default off), each object's authored
+geometry ``Wear`` (DataCore ``SGeometryDataParams.Wear``, scene.json ``geometry_wear``), read per
+object through an Attribute node. That the engine feeds that value to ``instData`` wear is an
+inference from the data (the Geist's gender nodes carry ``Wear="0.15"``), not engine code. The
+vertex colour is a BYTE_COLOR attribute, read through the sRGB curve, so the raw byte is recovered
+first (as ``layer_blend_ao`` does for the blue channel).
 
 Not ported: the wear detail map (``GetAlphaBlendDetailMaps`` samples the engine's
 ``WearDirtFrostDetailMap`` x16 when the object has wear) and the paint primer term of
@@ -30,6 +34,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..constants import PROP_GEOMETRY_WEAR
 from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
 from ..wear_utils import VERTEX_WEAR_SCALE, layer_shading_model, layer_wear_falloff, remap_start_for_shading_model
 from .layer_blend_ao import _channel, _srgb_encode
@@ -56,11 +61,21 @@ def wear_map_texture(submaterial: Any) -> Any:
 
 
 def wear_amount(importer: Any, nodes: Any, submaterial: Any) -> Any:
-    """``wearAmt``: a float, or a socket under ``%WEAR_DIRT_AO_VERTEX``."""
-    object_wear = importer._wear_strength()
+    """``wearAmt``: a float, or a socket (vertex wear, or the per-object geometry wear)."""
+    if importer._geometry_wear_enabled():
+        # objectWear from each object's geometry Wear (scene.json ``geometry_wear``), behind a toggle.
+        attribute = nodes.new("ShaderNodeAttribute")
+        attribute.attribute_type = "OBJECT"
+        attribute.attribute_name = PROP_GEOMETRY_WEAR
+        attribute.label = WEAR_LABEL
+        object_wear = attribute.outputs["Fac"]
+    else:
+        object_wear = importer._wear_strength()
     tokens = {t.upper() for t in submaterial.decoded_feature_flags.tokens}
     if "WEAR_DIRT_AO_VERTEX" not in tokens:
-        return max(0.0, min(1.0, object_wear))
+        if isinstance(object_wear, float):
+            return max(0.0, min(1.0, object_wear))
+        return _math(nodes, "MULTIPLY", object_wear, 1.0, clamp=True)
     attribute = nodes.new("ShaderNodeAttribute")
     attribute.attribute_name = "Color"
     attribute.label = WEAR_LABEL

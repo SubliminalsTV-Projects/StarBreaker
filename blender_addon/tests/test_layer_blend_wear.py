@@ -22,6 +22,13 @@ for name, path in (
         package.__path__ = [str(path)]
         sys.modules[name] = package
 
+if "mathutils" not in sys.modules:  # constants imports it; nothing here uses it
+    class Matrix(tuple):
+        def inverted(self):
+            return self
+
+    sys.modules["mathutils"] = SimpleNamespace(Matrix=Matrix, Quaternion=tuple)
+
 from starbreaker_addon.runtime.importer import layer_blend_wear as module  # noqa: E402
 from starbreaker_addon.runtime.wear_utils import (  # noqa: E402
     CLOTH_COMPLEMENT_START, PAINT_PRIMER_START, engine_wear_alpha, remap_wear,
@@ -53,6 +60,8 @@ class Node(SimpleNamespace):
         if self.kind == "ShaderNodeSeparateColor":
             return self.inputs[0].value()[index]
         if self.kind == "ShaderNodeAttribute":
+            if self.attribute_type == "OBJECT":
+                return self.object_props.get(self.attribute_name, 0.0)
             return self.color
         if self.kind == "ShaderNodeGroup":
             get = {name: socket.value() for name, socket in self.inputs.items()}
@@ -64,19 +73,24 @@ class Node(SimpleNamespace):
 
 
 class Nodes(list):
-    def __init__(self, vertex_color=(0.0, 0.0, 0.0, 1.0)):
+    def __init__(self, vertex_color=(0.0, 0.0, 0.0, 1.0), object_props=None):
         super().__init__()
-        self.vertex_color = vertex_color
+        self.vertex_color, self.object_props = vertex_color, object_props or {}
         self.id_data = SimpleNamespace(links=SimpleNamespace(new=lambda a, b: setattr(b, "source", a)))
 
     def new(self, kind):
         node = Node(kind=kind, label="", operation=None, use_clamp=False, id_data=self.id_data,
-                    color=self.vertex_color, location=(0, 0))
+                    color=self.vertex_color, location=(0, 0), attribute_type="GEOMETRY",
+                    attribute_name="", object_props=self.object_props)
         if kind == "ShaderNodeGroup":
             node.inputs = {name: Socket() for name in (
                 "Blend Map", "Blend Falloff", "Wear Blend Base", "Instance Wear",
                 "Use Vertex Colors", "Remap Start", "Use Damage")}
             node.outputs = {"Wear Factor": Socket(node)}
+        elif kind == "ShaderNodeAttribute":
+            node.inputs = []
+            socket = Socket(node)
+            node.outputs = {0: socket, "Color": socket, "Fac": socket}
         else:
             node.inputs = [Socket() for _ in range(2)]
             node.outputs = [Socket(node, index=i) for i in range(3)]
@@ -85,11 +99,15 @@ class Nodes(list):
 
 
 class Importer:
-    def __init__(self, wear, wear_map=0.4):
+    def __init__(self, wear, wear_map=0.4, geometry_wear=False):
         self.wear, self.wear_map, self.images = wear, wear_map, []
+        self.geometry_wear = geometry_wear
 
     def _wear_strength(self):
         return self.wear
+
+    def _geometry_wear_enabled(self):
+        return self.geometry_wear
 
     def _image_node(self, nodes, path, **kwargs):
         self.images.append(path)
@@ -181,6 +199,27 @@ class LayerBlendWearTests(unittest.TestCase):
     def test_without_blend_map_layer_one_has_all_the_weight(self):
         alpha = Socket(value=0.4)
         self.assertIs(module.stacked_wear(Nodes(), [alpha, None, None, None], None), alpha)
+
+    def test_geometry_wear_toggle_reads_each_objects_wear(self):
+        # objectWear from the object's stamped geometry Wear, not the scene strength.
+        nodes = Nodes(object_props={module.PROP_GEOMETRY_WEAR: 0.15})
+        importer = Importer(wear=0.9, geometry_wear=True)
+        amount = module.wear_amount(importer, nodes, material())
+        self.assertAlmostEqual(amount.value(), 0.15)
+        alphas = module.layer_wear_alphas(importer, Nodes(object_props={module.PROP_GEOMETRY_WEAR: 0.15}), material())
+        self.assertAlmostEqual(alphas[0].value(), engine_wear_alpha(0.4, 0.15, 0.3))
+
+    def test_geometry_wear_toggle_with_vertex_wear(self):
+        red = 0.1
+        nodes = Nodes(vertex_color=(linear(red), 0, 0, 1), object_props={module.PROP_GEOMETRY_WEAR: 0.2})
+        amount = module.wear_amount(Importer(wear=0.9, geometry_wear=True), nodes,
+                                    material(tokens=["WEAR_DIRT_AO_VERTEX"]))
+        self.assertAlmostEqual(amount.value(), 0.2 - 0.95 * red, places=5)
+
+    def test_geometry_wear_toggle_unstamped_object_has_no_wear(self):
+        # An object with no geometry Wear reads 0 (Blender's Attribute default), so nothing wears.
+        amount = module.wear_amount(Importer(wear=0.9, geometry_wear=True), Nodes(), material())
+        self.assertEqual(amount.value(), 0.0)
 
     def test_other_families_do_not_take_this_path(self):
         record = material()

@@ -618,6 +618,8 @@ class SceneInstanceRecord:
     offset_rotation: Vec3 = (0.0, 0.0, 0.0)
     detach_direction: Vec3 = (0.0, 0.0, 0.0)
     port_flags: str = ""
+    # DataCore SGeometryDataParams.Wear of the worn geometry node, when the exporter resolved it.
+    geometry_wear: float | None = None
     raw: JsonDict = field(default_factory=dict, repr=False)
 
     @classmethod
@@ -646,6 +648,7 @@ class SceneInstanceRecord:
             offset_rotation=_float_tuple(data.get("offset_rotation"), 3),  # type: ignore[arg-type]
             detach_direction=_float_tuple(data.get("detach_direction"), 3),  # type: ignore[arg-type]
             port_flags=_as_str(data.get("port_flags")) or "",
+            geometry_wear=float(data["geometry_wear"]) if isinstance(data.get("geometry_wear"), (int, float)) else None,
             raw=data,
         )
 

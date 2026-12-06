@@ -35,6 +35,7 @@ from .runtime import (
     SCENE_SHARED_GLOW_PROP,
     apply_pom_detail_mode,
     SCENE_WEAR_STRENGTH_PROP,
+    SCENE_GEOMETRY_WEAR_PROP,
     animation_overlap_warnings,
     apply_animation_mode_to_package_root,
     apply_decal_offsets_to_package_root,
@@ -1330,6 +1331,7 @@ class STARBREAKER_PT_tools(Panel):
         tuning.prop(context.scene, SCENE_POM_DETAIL_PROP, text="POM Detail")
         tuning.label(text="Layered Wear")
         tuning.prop(context.scene, SCENE_WEAR_STRENGTH_PROP, slider=True)
+        tuning.prop(context.scene, SCENE_GEOMETRY_WEAR_PROP)
         if decal_offset_control_enabled(package_root):
             tuning.label(text="Decal Offset")
             tuning.prop(package_root, PROP_DECAL_OFFSET_EXTERNAL, text="Exterior")
@@ -1699,6 +1701,21 @@ def register() -> None:
     )
     setattr(
         bpy.types.Scene,
+        SCENE_GEOMETRY_WEAR_PROP,
+        BoolProperty(
+            name="Geometry Wear",
+            description=(
+                "LayerBlend materials take each object's authored geometry Wear "
+                "(DataCore SGeometryDataParams.Wear, exported as geometry_wear) as "
+                "their instance wear instead of Instance Wear. Off by default: that "
+                "the engine feeds this value to the shader is inferred, not read "
+                "from engine code. Refresh materials to apply"
+            ),
+            default=False,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
         SCENE_ENGINE_GLOW_PROP,
         FloatProperty(
             name="Engine Glow",
@@ -1798,6 +1815,8 @@ def unregister() -> None:
         delattr(bpy.types.Scene, SCENE_POM_DETAIL_PROP)
     if hasattr(bpy.types.Scene, SCENE_WEAR_STRENGTH_PROP):
         delattr(bpy.types.Scene, SCENE_WEAR_STRENGTH_PROP)
+    if hasattr(bpy.types.Scene, SCENE_GEOMETRY_WEAR_PROP):
+        delattr(bpy.types.Scene, SCENE_GEOMETRY_WEAR_PROP)
     if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP):
         delattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP)
     if hasattr(bpy.types.Scene, SCENE_SHARED_GLOW_PROP):

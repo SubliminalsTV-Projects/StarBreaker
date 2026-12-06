@@ -28,7 +28,7 @@ import bpy
 
 from ...manifest import LayerManifestEntry, PaletteRecord, SubmaterialRecord
 from ...palette import palette_finish_glossiness_factor, palette_finish_specular
-from ..constants import SCENE_WEAR_STRENGTH_PROP
+from ..constants import SCENE_GEOMETRY_WEAR_PROP, SCENE_WEAR_STRENGTH_PROP
 from ..wear_utils import primary_layer_wear_params
 from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
 from ..record_utils import (
@@ -524,6 +524,9 @@ class LayersMixin:
         except (TypeError, ValueError):
             value = 0.0
         return max(0.0, min(1.0, value))
+
+    def _geometry_wear_enabled(self) -> bool:
+        return bool(getattr(self.context.scene, SCENE_GEOMETRY_WEAR_PROP, False))
 
     def _hard_surface_angle_factor_socket(
         self,

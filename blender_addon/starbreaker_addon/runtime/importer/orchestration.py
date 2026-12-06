@@ -45,6 +45,7 @@ from ..constants import (
     PROP_ENGINE_GLOW_CONTROL_JSON,
     PROP_ENGINE_GLOW_STRENGTH,
     PROP_ENTITY_NAME,
+    PROP_GEOMETRY_WEAR,
     PROP_EXPORT_ROOT,
     PROP_INSTANCE_JSON,
     PROP_LIGHT_ACTIVE_STATE,
@@ -426,6 +427,28 @@ class OrchestrationMixin:
                     source_names.add(value)
         return source_names
 
+    def _geometry_wear_by_entity(self) -> dict[str, float]:
+        cached = getattr(self, "_geometry_wear_cache", None)
+        if cached is None:
+            cached = {
+                record.entity_name: record.geometry_wear
+                for record in getattr(self.package.scene, "children", [])
+                if isinstance(record, SceneInstanceRecord) and record.geometry_wear is not None
+            }
+            self._geometry_wear_cache = cached
+        return cached
+
+    def _store_object_geometry_wear(self, obj: bpy.types.Object) -> None:
+        """Stamp the object's scene.json ``geometry_wear``; ``layer_blend_wear`` reads it per object."""
+        wear = self._geometry_wear_by_entity().get(_string_prop(obj, PROP_ENTITY_NAME) or "")
+        try:
+            if wear is not None:
+                obj[PROP_GEOMETRY_WEAR] = float(wear)
+            elif PROP_GEOMETRY_WEAR in obj:
+                del obj[PROP_GEOMETRY_WEAR]
+        except Exception:
+            pass
+
     def _manifest_ui_binding_records(
         self,
     ) -> dict[tuple[str, str], list[SceneInstanceRecord]]:
@@ -682,6 +705,7 @@ class OrchestrationMixin:
         if sidecar is None:
             return 0
         prepare_decal_coordinates(obj, sidecar)
+        self._store_object_geometry_wear(obj)
         effective_palette_id = self._effective_palette_id(palette_id)
         palette = palette_for_id(self.package, effective_palette_id)
         applied = 0
