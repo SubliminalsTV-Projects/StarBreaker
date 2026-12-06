@@ -82,6 +82,23 @@ class LayerBlendColorTests(unittest.TestCase):
         record.layer_manifest = [SimpleNamespace(name="BaseLayer1"), SimpleNamespace(name="BaseLayer2")]
         self.assertFalse(module.apply_layer_blend_color(None, None, record, None, None, surface))
 
+    def test_hal_shifts_base_layers_but_not_wear_layers(self):
+        # BlendLayers_BranchGradWear runs Layer_ApplyLayerEffects (the HAL) on the base layer only.
+        base = SimpleNamespace(name="BaseLayer1")
+        wear = SimpleNamespace(name="WearLayer1")
+        record = SimpleNamespace(shader_family="LayerBlend_V2", layer_manifest=[base, wear],
+            texture_slots=[], public_params={})
+        hal = object()
+        seen = {}
+
+        def layer_color(importer, nodes, layer, palette, row, hal_shift=None):
+            seen[layer.name] = hal_shift
+            return (.5, .5, .5), (.5, .5, .5)
+
+        with patch.object(module, "_layer_color", side_effect=layer_color):
+            self.assertTrue(module.apply_layer_blend_color(None, None, record, None, 0.5, self._surface(), hal))
+        self.assertEqual(seen, {"BaseLayer1": hal, "WearLayer1": None})
+
     def test_omitted_layer_preserves_remaining_mask_positions(self):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
         layers = [None] + [SimpleNamespace(layer_snapshot={"diffuse": [v] * 3},

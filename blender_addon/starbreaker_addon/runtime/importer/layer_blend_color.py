@@ -104,7 +104,8 @@ def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_factor, 
         albedo, reflectance = _layer_color(importer, nodes, base_layers[0], palette, -2200, hal_shift)
         wear = None
         if wear_factor is not None and wear_layers[0] is not None:
-            wear = _layer_color(importer, nodes, wear_layers[0], palette, -3200, hal_shift)
+            # Wear layers skip the HAL: BlendLayers_BranchGradWear runs Layer_ApplyLayerEffects on base layers only.
+            wear = _layer_color(importer, nodes, wear_layers[0], palette, -3200)
     else:
         if base_layers[3] is None:
             return False
@@ -122,7 +123,7 @@ def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_factor, 
         albedo, reflectance = _blend_layers(importer, nodes, base_layers, separate.outputs, palette, -2200, hal_shift)
         wear = None
         if wear_factor is not None and wear_layers[3] is not None:
-            wear = _blend_layers(importer, nodes, wear_layers, separate.outputs, palette, -3200, hal_shift)
+            wear = _blend_layers(importer, nodes, wear_layers, separate.outputs, palette, -3200)
     if wear is not None:
         wear_albedo, wear_reflectance = wear
         albedo = _color_mix(nodes, wear_factor, albedo, wear_albedo)
