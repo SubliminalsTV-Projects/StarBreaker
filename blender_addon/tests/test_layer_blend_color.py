@@ -59,7 +59,7 @@ class LayerBlendColorTests(unittest.TestCase):
             texture_slots=[], public_params={})
         surface = SimpleNamespace(inputs={key: SimpleNamespace(default_value=None) for key in ("Base Color", "Specular Tint", "Metallic")})
         values = {id(base): ((.45, .45, .45), (1.0, 1.0, 1.0), 1.0), id(wear): ((.2, .2, .2), (.5, .5, .5), 0.0)}
-        with patch.object(module, "_layer_color", side_effect=lambda importer, nodes, layer, palette, row: values[id(layer)]),                 patch.object(module, "_color_mix", side_effect=lambda nodes, f, a, b, **kw: tuple(x * (1 - f) + y * f for x, y in zip(a, b))),                 patch.object(module, "_float_mix", side_effect=lambda nodes, f, a, b: a * (1 - f) + b * f):
+        with patch.object(module, "_layer_color", side_effect=lambda importer, nodes, layer, palette, row, hal_shift=None: values[id(layer)]),                 patch.object(module, "_color_mix", side_effect=lambda nodes, f, a, b, **kw: tuple(x * (1 - f) + y * f for x, y in zip(a, b))),                 patch.object(module, "_float_mix", side_effect=lambda nodes, f, a, b: a * (1 - f) + b * f):
             self.assertTrue(module.apply_layer_blend_color(None, None, record, None, 0.0, surface))
         self.assertEqual(surface.inputs["Base Color"].default_value, (.45, .45, .45, 1.0))
         self.assertEqual(surface.inputs["Metallic"].default_value, 1.0)
@@ -84,6 +84,31 @@ class LayerBlendColorTests(unittest.TestCase):
         self.float_patch.start()
         self.addCleanup(self.mix_patch.stop)
         self.addCleanup(self.float_patch.stop)
+
+    def test_hal_shifts_albedo_and_reflectance_before_the_metallic_mix(self):
+        # Layer_ApplyLayerEffects shifts each layer's Albedo and Reflectance; the add-on then mixes by metallic.
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
+        shifted = []
+
+        def hal_shift(color):
+            shifted.append(tuple(color))
+            return tuple(v * 0.5 for v in color)
+
+        layer = SimpleNamespace(layer_snapshot={"diffuse": [.8] * 3, "specular": [.6] * 3, "metallic": 0.25},
+            tint_color=None, palette_channel=None, diffuse_export_path=None)
+        color, specular_tint, _ = module._layer_color(importer, None, layer, None, 0, hal_shift)
+        self.assertEqual(shifted, [(.8, .8, .8), (.6, .6, .6)])
+        for got in color:
+            self.assertAlmostEqual(got, .4 * .75 + .3 * .25)
+        for got in specular_tint:
+            self.assertAlmostEqual(got, .3 / module.PRINCIPLED_DIELECTRIC_F0 * .75 + .25)
+
+    def test_without_hal_the_layer_is_unchanged(self):
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
+        layer = SimpleNamespace(layer_snapshot={"diffuse": [.8] * 3, "specular": [.6] * 3, "metallic": 0.0},
+            tint_color=None, palette_channel=None, diffuse_export_path=None)
+        color, _, _ = module._layer_color(importer, None, layer, None, 0)
+        self.assertEqual(color, (.8, .8, .8))
 
     def test_palette_multiplies_authored_tint_only_on_routed_layer(self):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None,

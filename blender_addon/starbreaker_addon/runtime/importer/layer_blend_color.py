@@ -44,7 +44,7 @@ def _float_mix(nodes, factor, first, second):
     return node.outputs[0]
 
 
-def _layer_color(importer, nodes, layer, palette, row):
+def _layer_color(importer, nodes, layer, palette, row, hal_shift=None):
     diffuse, specular, metallic = layer_finish_values(layer)
     tint = layer.tint_color if layer.tint_color is not None else (1.0, 1.0, 1.0)
     color = _color_mix(nodes, 1.0, diffuse, tint, multiply=True)
@@ -61,18 +61,22 @@ def _layer_color(importer, nodes, layer, palette, row):
         importer._apply_uv_tiling(nodes, image.id_data.links, image,
             layer.uv_tiling if layer.uv_tiling is not None else 1.0, x=-1800, y=row)
         color = _color_mix(nodes, 1.0, color, image.outputs[0], multiply=True)
-    if palette_specular is None:
-        color = _color_mix(nodes, metallic, color, specular)
-        specular_tint = tuple(value / PRINCIPLED_DIELECTRIC_F0 for value in specular)
+    reflectance = specular if palette_specular is None else palette_specular
+    if hal_shift is not None:
+        # Layer_ApplyLayerEffects: the HAL hue / luminance shift on Albedo and Reflectance, per layer.
+        color = hal_shift(color)
+        reflectance = hal_shift(reflectance)
+    color = _color_mix(nodes, metallic, color, reflectance)
+    if isinstance(reflectance, tuple):
+        specular_tint = tuple(value / PRINCIPLED_DIELECTRIC_F0 for value in reflectance)
     else:
-        color = _color_mix(nodes, metallic, color, palette_specular)
-        specular_tint = _color_mix(nodes, 1.0, palette_specular, (1 / PRINCIPLED_DIELECTRIC_F0,) * 3, multiply=True)
+        specular_tint = _color_mix(nodes, 1.0, reflectance, (1 / PRINCIPLED_DIELECTRIC_F0,) * 3, multiply=True)
     specular_tint = _color_mix(nodes, metallic, specular_tint, (1.0, 1.0, 1.0))
     return color, specular_tint, metallic
 
 
-def _blend_layers(importer, nodes, layers, channels, palette, row):
-    values = [_layer_color(importer, nodes, layer, palette, row - i * 220) if layer is not None else None for i, layer in enumerate(layers)]
+def _blend_layers(importer, nodes, layers, channels, palette, row, hal_shift=None):
+    values = [_layer_color(importer, nodes, layer, palette, row - i * 220, hal_shift) if layer is not None else None for i, layer in enumerate(layers)]
     color, specular, metallic = values[3]
     for index in (2, 1, 0):
         if values[index] is None:
@@ -83,7 +87,7 @@ def _blend_layers(importer, nodes, layers, channels, palette, row):
     return color, specular, metallic
 
 
-def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_factor, principled):
+def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_factor, principled, hal_shift=None):
     if submaterial.shader_family != "LayerBlend_V2":
         return False
     indexed = {layer.name: layer for layer in submaterial.layer_manifest}
@@ -91,10 +95,10 @@ def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_factor, 
     wear_layers = [indexed.get(f"WearLayer{i}") for i in range(1, 5)]
     if base_layers[0] is not None and all(layer is None for layer in base_layers[1:]):
         # One layer and no blend map: the engine shades BaseLayer1 alone, by the same rules.
-        color, specular, metallic = _layer_color(importer, nodes, base_layers[0], palette, -2200)
+        color, specular, metallic = _layer_color(importer, nodes, base_layers[0], palette, -2200, hal_shift)
         wear = None
         if wear_factor is not None and wear_layers[0] is not None:
-            wear = _layer_color(importer, nodes, wear_layers[0], palette, -3200)
+            wear = _layer_color(importer, nodes, wear_layers[0], palette, -3200, hal_shift)
     else:
         if base_layers[3] is None:
             return False
@@ -109,10 +113,10 @@ def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_factor, 
         separate.id_data.links.new(image.outputs[0], separate.inputs[0])
         importer._apply_uv_tiling(nodes, separate.id_data.links, image,
             float(submaterial.public_params.get("BlendMapTiling", 1.0)), x=-2000, y=-500)
-        color, specular, metallic = _blend_layers(importer, nodes, base_layers, separate.outputs, palette, -2200)
+        color, specular, metallic = _blend_layers(importer, nodes, base_layers, separate.outputs, palette, -2200, hal_shift)
         wear = None
         if wear_factor is not None and wear_layers[3] is not None:
-            wear = _blend_layers(importer, nodes, wear_layers, separate.outputs, palette, -3200)
+            wear = _blend_layers(importer, nodes, wear_layers, separate.outputs, palette, -3200, hal_shift)
     if wear is not None:
         wear_color, wear_specular, wear_metallic = wear
         color = _color_mix(nodes, wear_factor, color, wear_color)

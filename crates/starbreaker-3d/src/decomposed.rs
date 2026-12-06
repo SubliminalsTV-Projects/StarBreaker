@@ -2122,6 +2122,13 @@ pub(crate) fn write_decomposed_export(
             liveries_manifest_path,
             build_livery_manifest_value(&livery_usage),
         );
+        // The hue LUT the add-on's LayerBlend HAL shift samples (Layer_ApplyComplementWearAndHAL).
+        let lut_path = crate::hue_lut::HUE_LUT_EXPORT;
+        if !existing_asset_paths.is_some_and(|paths| paths.contains(&lut_path.to_ascii_lowercase())) {
+            if let Some(png) = crate::hue_lut::read_hue_lut_strip(p4k) {
+                insert_binary_file(&mut files, lut_path.to_string(), png);
+            }
+        }
     }
     log::info!("[timing][decomposed] manifests: {:.2}s", phase_start.elapsed().as_secs_f32());
     log::info!("[timing][decomposed] total: {:.2}s", total_start.elapsed().as_secs_f32());
