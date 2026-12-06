@@ -22,6 +22,7 @@ from typing import Any
 
 import bpy
 from .layer_blend_gloss import build_layer_blend_roughness
+from .unpowered_screen import build_unpowered_screen
 from .layer_blend_color import apply_layer_blend_color
 from .layer_blend_hal import hal_shift, hal_shift_sockets
 from ..illum_utils import blend_layer_terms as illum_blend_layer_terms, primary_terms as illum_primary_terms
@@ -2255,6 +2256,13 @@ class BuildersMixin:
 
         image_path = ui_image_path or representative_textures(submaterial)["base_color"]
         image_node = self._image_node(nodes, image_path, x=-60, y=-112, is_color=True)
+        if image_node is None:
+            # No canvas and no image: the screen is off (Arclight ammo display).
+            nodes.remove(shader_group)
+            surface = build_unpowered_screen(nodes, (357.6, -112.25))
+            self._wire_surface_shader_to_output(nodes, links, surface, output, plan, submaterial)
+            self._configure_material(material, blend_method=plan.blend_method, shadow_method=plan.shadow_method)
+            return
         if image_node is not None:
             self._link_group_input(links, image_node.outputs[0], shader_group, "Base Color")
 
