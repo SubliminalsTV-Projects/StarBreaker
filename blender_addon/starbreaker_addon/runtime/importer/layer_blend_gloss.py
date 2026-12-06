@@ -1,3 +1,13 @@
+"""LayerBlend_V2 smoothness, as the engine builds it, inverted to Blender roughness.
+
+Each layer's smoothness is its gloss texture x GlossMult x Shininess / 255 (``LayerAttribs_Unpack``,
+``UnpackLayer``). ``BlendLayers_BranchGradWear`` blends the layers front to back by the blend map; without
+``%BLEND_MAP`` only the first layer is drawn. With ``%NORMAL_MAP`` the result is then multiplied by the
+material's own shared gloss map, the TexSlot3 ddna alpha (``LayerAttribs_AddMacroSurface(attribs,
+vSharedNormals, fSharedGloss, 0)``: ``Smoothness *= macroSmoothness``), before any decal. Roughness is
+1 - smoothness (ShadeLib ``GlossToRoughness``).
+"""
+
 from __future__ import annotations
 
 
@@ -39,7 +49,33 @@ def _layer_smoothness(importer, nodes, layer, row):
     return _math(nodes, "MULTIPLY", smoothness, gloss, clamp=True)
 
 
-def _blend(importer, nodes, layers, channels, row):
+def _tokens(submaterial):
+    return {token.upper() for token in submaterial.decoded_feature_flags.tokens}
+
+
+def _shared_smoothness(importer, nodes, submaterial):
+    """The material's shared gloss (TexSlot3 ddna alpha) under ``%NORMAL_MAP``, or None."""
+    if "NORMAL_MAP" not in _tokens(submaterial):
+        return None
+    texture = next((t for t in submaterial.derived_textures
+                    if t.derived_from_texture_identity == "ddna_normal" and t.derived_from_semantic == "smoothness"
+                    and t.value_transform == "sqrt_one_minus" and t.export_path), None)
+    if texture is None:
+        return None
+    image = importer._image_node(nodes, texture.export_path, x=-1500, y=-1300, is_color=False)
+    if image is None:
+        return None
+    squared = _math(nodes, "MULTIPLY", image.outputs[0], image.outputs[0])
+    return _math(nodes, "SUBTRACT", 1.0, squared, clamp=True)
+
+
+def _roughness(importer, nodes, smoothness, shared, row):
+    if shared is not None:
+        smoothness = _math(nodes, "MULTIPLY", smoothness, shared, clamp=True)
+    return importer._invert_value_socket(nodes, smoothness, x=-100, y=row)
+
+
+def _blend(importer, nodes, layers, channels, row, shared):
     values = [_layer_smoothness(importer, nodes, layer, row - index * 180) if layer is not None else None for index, layer in enumerate(layers)]
     result = values[3]
     for index in (2, 1, 0):
@@ -53,7 +89,7 @@ def _blend(importer, nodes, layers, channels, row):
         links.new(result, mix.inputs[2])
         links.new(values[index], mix.inputs[3])
         result = mix.outputs[0]
-    return importer._invert_value_socket(nodes, result, x=-100, y=row)
+    return _roughness(importer, nodes, result, shared, row)
 
 
 def build_layer_blend_roughness(importer, nodes, submaterial):
@@ -62,6 +98,16 @@ def build_layer_blend_roughness(importer, nodes, submaterial):
     indexed = {layer.name: layer for layer in submaterial.layer_manifest}
     base_layers = [indexed.get(f"BaseLayer{i}") for i in range(1, 5)]
     wear_layers = [indexed.get(f"WearLayer{i}") for i in range(1, 5)]
+    if "BLEND_MAP" not in _tokens(submaterial):
+        # Only the first layer is drawn.
+        if base_layers[0] is None:
+            return None
+        shared = _shared_smoothness(importer, nodes, submaterial)
+        base = _roughness(importer, nodes, _layer_smoothness(importer, nodes, base_layers[0], -1000), shared, -1000)
+        wear = None
+        if wear_layers[0] is not None:
+            wear = _roughness(importer, nodes, _layer_smoothness(importer, nodes, wear_layers[0], -1800), shared, -1800)
+        return base, wear
     if base_layers[3] is None:
         return None
     mask = next((t for t in submaterial.texture_slots if t.role == "blend_mask" and t.export_path), None)
@@ -75,8 +121,9 @@ def build_layer_blend_roughness(importer, nodes, submaterial):
     separate.id_data.links.new(image.outputs[0], separate.inputs[0])
     importer._apply_uv_tiling(nodes, separate.id_data.links, image,
         float(submaterial.public_params.get("BlendMapTiling", 1.0)), x=-1700, y=-500)
-    base = _blend(importer, nodes, base_layers, separate.outputs, -1000)
+    shared = _shared_smoothness(importer, nodes, submaterial)
+    base = _blend(importer, nodes, base_layers, separate.outputs, -1000, shared)
     wear = None
     if wear_layers[3] is not None:
-        wear = _blend(importer, nodes, wear_layers, separate.outputs, -1800)
+        wear = _blend(importer, nodes, wear_layers, separate.outputs, -1800, shared)
     return base, wear

@@ -84,7 +84,12 @@ def material():
         roughness_export_path="roughness", texture_slots=[], layer_snapshot={"shininess": 255.0})
         for i, g in enumerate((1.0, 0.49, 0.28, 0.55, 0.0, 0.0, 1.0, 1.0))]
     return SimpleNamespace(shader_family="LayerBlend_V2", layer_manifest=layers,
-        texture_slots=[SimpleNamespace(role="blend_mask", export_path="mask")], public_params={})
+        texture_slots=[SimpleNamespace(role="blend_mask", export_path="mask")], public_params={},
+        decoded_feature_flags=SimpleNamespace(tokens=["BLEND_MAP"]), derived_textures=[])
+
+
+SHARED_GLOSS = SimpleNamespace(derived_from_texture_identity="ddna_normal", derived_from_semantic="smoothness",
+    value_transform="sqrt_one_minus", export_path="shared")
 
 
 class LayerBlendGlossTests(unittest.TestCase):
@@ -144,6 +149,30 @@ class LayerBlendGlossTests(unittest.TestCase):
         record = material()
         record.shader_family = "Illum"
         self.assertIsNone(module.build_layer_blend_roughness(Importer((0, 0, 1)), Nodes(), record))
+
+    def test_shared_gloss_multiplies_the_blend(self):
+        record = material()
+        record.decoded_feature_flags.tokens.append("NORMAL_MAP")
+        record.derived_textures = [SHARED_GLOSS]
+        base, wear = module.build_layer_blend_roughness(Importer((0, 0, 1)), Nodes(), record)
+        self.assertAlmostEqual(base.value(), 1 - .96 * .28 * .96)
+        self.assertAlmostEqual(wear.value(), 1 - .96 * 1.0 * .96)
+
+    def test_shared_gloss_needs_the_normal_map_flag(self):
+        record = material()
+        record.derived_textures = [SHARED_GLOSS]
+        base, _ = module.build_layer_blend_roughness(Importer((0, 0, 1)), Nodes(), record)
+        self.assertAlmostEqual(base.value(), 1 - .96 * .28)
+
+    def test_without_a_blend_map_only_the_first_layer_draws(self):
+        record = material()
+        record.decoded_feature_flags.tokens = ["NORMAL_MAP"]
+        record.derived_textures = [SHARED_GLOSS]
+        base, wear = module.build_layer_blend_roughness(Importer((0, 1, 1)), Nodes(), record)
+        self.assertAlmostEqual(base.value(), 1 - .96 * 1.0 * .96)
+        self.assertAlmostEqual(wear.value(), 1.0)
+        record.layer_manifest = [layer for layer in record.layer_manifest if layer.name != "BaseLayer1"]
+        self.assertIsNone(module.build_layer_blend_roughness(Importer((0, 1, 1)), Nodes(), record))
 
     def test_missing_mask_keeps_existing_path(self):
         record = material()
