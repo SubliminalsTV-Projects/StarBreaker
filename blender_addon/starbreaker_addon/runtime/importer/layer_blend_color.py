@@ -24,6 +24,17 @@ def layer_tint_mode(layer):
     return next((int(float(p["value"])) for p in params if p.get("name") == "TintMode"), 0)
 
 
+def layer_tint_targets(layer):
+    """(tints Albedo, tints Reflectance) for the layer's TintMode.
+
+    Layer.cfxb declares the enum: Diffuse and Specular = 0, Diffuse only = 1, Specular only = 2. The
+    shaders never branch on it; it decides what the engine folds into the layer's DiffRGB / SpecRGB and
+    which of ApplyPaletteParams' tintDiffuse / tintSpecular bits it sets.
+    """
+    mode = layer_tint_mode(layer)
+    return mode != 2, mode != 1
+
+
 def _connect(node, target, value):
     if isinstance(value, (tuple, list)):
         target.default_value = (*value[:3], 1.0)
@@ -53,14 +64,18 @@ def _set_input(surface, name, value):
 def _layer_color(importer, nodes, layer, palette, row, hal_shift=None):
     """(Albedo, Reflectance) of one layer: ``UnpackLayer`` after ``LayerAttribs_ApplyTintsAndPalette``."""
     diffuse, specular = layer_finish_values(layer)
+    tints_albedo, tints_reflectance = layer_tint_targets(layer)
     tint = layer.tint_color if layer.tint_color is not None else (1.0, 1.0, 1.0)
-    color = _color_mix(nodes, 1.0, diffuse, tint, multiply=True)
+    color = _color_mix(nodes, 1.0, diffuse, tint if tints_albedo else (1.0, 1.0, 1.0), multiply=True)
+    if tints_reflectance:
+        specular = tuple(s * t for s, t in zip(specular, tint))
     palette_specular = None
     if layer.palette_channel is not None and palette is not None:
-        palette_color = importer._palette_color_socket(nodes, palette, layer.palette_channel.name, x=-1600, y=row)
-        color = _color_mix(nodes, 1.0, color, palette_color, multiply=True)
-        # Specular tint, as ApplyPaletteParams: the palette specular replaces the layer's.
-        if layer_tint_mode(layer) != 1:
+        # ApplyPaletteParams: tintDiffuse tints the Albedo; tintSpecular replaces the layer specular.
+        if tints_albedo:
+            palette_color = importer._palette_color_socket(nodes, palette, layer.palette_channel.name, x=-1600, y=row)
+            color = _color_mix(nodes, 1.0, color, palette_color, multiply=True)
+        if tints_reflectance:
             palette_specular = importer._palette_specular_socket(
                 nodes, palette, layer.palette_channel.name, x=-1600, y=row - 110)
     image = importer._image_node(nodes, layer.diffuse_export_path, x=-1400, y=row, is_color=True)

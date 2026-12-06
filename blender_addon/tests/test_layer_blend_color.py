@@ -197,13 +197,42 @@ class LayerBlendColorTests(unittest.TestCase):
             tint_color=None, palette_channel=None, diffuse_export_path=None)
         self.assertEqual(module._layer_color(importer, None, layer, None, 0), ((0, 0, 0), (.8, .5, .2)))
 
-    def test_layer_tint_scales_albedo_not_reflectance(self):
-        # R11 multiplied a tinted metal's reflectance by its layer tint; Sub judged every render worse with it.
+    def test_tint_mode_picks_what_the_layer_tint_reaches(self):
+        # Layer.cfxb TintMode: Diffuse and Specular = 0, Diffuse only = 1, Specular only = 2.
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
-        layer = SimpleNamespace(layer_snapshot={"diffuse": [.5] * 3, "specular": [.8, .5, .2]},
-            tint_color=(.5, .25, 1.0), palette_channel=None, diffuse_export_path=None,
+        for mode, expected in (("0", ((.25, .125, .5), (.3, .15, .6))),
+                               ("1", ((.25, .125, .5), (.6, .6, .6))),
+                               ("2", ((.5, .5, .5), (.3, .15, .6)))):
+            with self.subTest(mode=mode):
+                layer = SimpleNamespace(layer_snapshot={"diffuse": [.5] * 3, "specular": [.6] * 3},
+                    tint_color=(.5, .25, 1.0), palette_channel=None, diffuse_export_path=None,
+                    resolved_material={"authored_public_params": [{"name": "TintMode", "value": mode}]})
+                self.assertEqual(module._layer_color(importer, None, layer, None, 0), expected)
+
+    def test_specular_only_metal_takes_its_tint_on_the_reflectance(self):
+        # The Starchaser's iridescence_metal: black albedo, TintMode 2, purple TintColor.
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
+        layer = SimpleNamespace(layer_snapshot={"diffuse": [0] * 3, "specular": [.617] * 3},
+            tint_color=(.013, 0, .061), palette_channel=None, diffuse_export_path=None,
             resolved_material={"authored_public_params": [{"name": "TintMode", "value": "2"}]})
-        self.assertEqual(module._layer_color(importer, None, layer, None, 0), ((.25, .125, .5), (.8, .5, .2)))
+        albedo, f0 = module._layer_color(importer, None, layer, None, 0)
+        self.assertEqual(albedo, (0, 0, 0))
+        for got, want in zip(f0, (.617 * .013, 0, .617 * .061)):
+            self.assertAlmostEqual(got, want)
+
+    def test_palette_follows_the_tint_mode_bits(self):
+        # ApplyPaletteParams: tintDiffuse tints the Albedo, tintSpecular replaces the layer specular.
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None,
+            _palette_color_socket=lambda nodes, palette, channel, **kwargs: (.5, .5, .5),
+            _palette_specular_socket=lambda nodes, palette, channel, **kwargs: (.6, .4, .2))
+        for mode, expected in (("0", ((.5, .5, .5), (.6, .4, .2))),
+                               ("1", ((.5, .5, .5), (.5, .5, .5))),
+                               ("2", ((1, 1, 1), (.6, .4, .2)))):
+            with self.subTest(mode=mode):
+                layer = SimpleNamespace(layer_snapshot={"diffuse": [1] * 3, "specular": [.5] * 3},
+                    tint_color=None, palette_channel=SimpleNamespace(name="primary"), diffuse_export_path=None,
+                    resolved_material={"authored_public_params": [{"name": "TintMode", "value": mode}]})
+                self.assertEqual(module._layer_color(importer, None, layer, {}, 0), expected)
 
     def test_bronze_keeps_colored_reflections_without_name_heuristics(self):
         layer = SimpleNamespace(layer_snapshot={"diffuse": [.147] * 3, "specular": [.2705, .1912, .0931], "metallic": 0})
