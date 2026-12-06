@@ -24,6 +24,7 @@ import bpy
 from .layer_blend_gloss import build_layer_blend_roughness
 from .layer_blend_color import apply_layer_blend_color
 from .layer_blend_hal import hal_shift, hal_shift_sockets
+from ..illum_utils import blend_layer_terms as illum_blend_layer_terms, primary_terms as illum_primary_terms
 from .layer_blend_iridescence import apply_layer_blend_iridescence
 from .layer_blend_ao import apply_layer_blend_ao
 from .layer_blend_decals import apply_layer_blend_decals
@@ -1997,8 +1998,12 @@ class BuildersMixin:
             is_color=False,
         )
         primary_detail = self._detail_texture_channels(nodes, self._texture_path_for_slot(submaterial, "TexSlot6"), x=-720, y=-420)
-        primary_roughness = self._roughness_socket_for_layer_surface(nodes, primary_normal_ref, x=-460, y=-140)
-        primary_specular = self._specular_socket_for_texture_path(nodes, self._texture_path_for_slot(submaterial, "TexSlot4"), x=-720, y=760)
+        # Illum GetMaterialAttribs: Albedo x MatDifColor, Smoothness x MatSpecColor.w, Reflectance = MatSpecColor.rgb x specular map.
+        authored = {a.get("name"): a.get("value") for a in submaterial.raw.get("authored_attributes", [])}
+        primary_terms = illum_primary_terms(authored)
+        primary_roughness = self._illum_roughness_socket(
+            nodes, self._roughness_socket_for_layer_surface(nodes, primary_normal_ref, x=-460, y=-140), primary_terms.smoothness)
+        primary_f0 = self._illum_f0_socket(nodes, self._texture_path_for_slot(submaterial, "TexSlot4"), primary_terms.specular, x=-720, y=760)
         primary = self._connect_layer_surface_group(
             nodes,
             links,
@@ -2014,7 +2019,7 @@ class BuildersMixin:
             detail_diffuse_strength=0.35,
             detail_gloss_strength=0.35,
             detail_bump_strength=0.15,
-            tint_color=None,
+            tint_color=primary_terms.diffuse,
             palette=palette,
             palette_channel_name=material_channel,
             palette_finish_channel_name=material_channel,
@@ -2023,8 +2028,6 @@ class BuildersMixin:
             palette_specular_value=_mean_triplet(palette_finish_specular(palette, material_channel)) or 0.0,
             metallic_value=0.0,
             specular_color=None,
-            specular_socket=primary_specular,
-            metallic_socket=primary_specular,
             x=-180,
             y=220,
             label="Primary Layer",
@@ -2048,8 +2051,10 @@ class BuildersMixin:
                 is_color=False,
             )
             secondary_detail = self._detail_texture_channels(nodes, self._texture_path_for_slot(submaterial, "TexSlot13"), x=-720, y=-980)
-            secondary_roughness = self._roughness_socket_for_layer_surface(nodes, secondary_normal_ref, x=-460, y=-700)
-            secondary_specular = self._specular_socket_for_texture_path(nodes, self._texture_path_for_slot(submaterial, "TexSlot10"), x=-720, y=980)
+            secondary_terms = illum_blend_layer_terms(submaterial.public_params)
+            secondary_roughness = self._illum_roughness_socket(
+                nodes, self._roughness_socket_for_layer_surface(nodes, secondary_normal_ref, x=-460, y=-700), secondary_terms.smoothness)
+            secondary_f0 = self._illum_f0_socket(nodes, self._texture_path_for_slot(submaterial, "TexSlot10"), secondary_terms.specular, x=-720, y=980)
             secondary = self._connect_layer_surface_group(
                 nodes,
                 links,
@@ -2065,7 +2070,7 @@ class BuildersMixin:
                 detail_diffuse_strength=0.35,
                 detail_gloss_strength=0.35,
                 detail_bump_strength=0.15,
-                tint_color=None,
+                tint_color=secondary_terms.diffuse,
                 palette=palette,
                 palette_channel_name=material_channel,
                 palette_finish_channel_name=material_channel,
@@ -2074,14 +2079,13 @@ class BuildersMixin:
                 palette_specular_value=_mean_triplet(palette_finish_specular(palette, material_channel)) or 0.0,
                 metallic_value=0.0,
                 specular_color=None,
-                specular_socket=secondary_specular,
-                metallic_socket=secondary_specular,
                 x=-180,
                 y=-140,
                 label="Secondary Layer",
             )
         else:
             secondary = LayerSurfaceSockets()
+            secondary_f0 = None
 
         height_primary = self._mask_socket(nodes, self._texture_path_for_slot(submaterial, "TexSlot8"), x=-720, y=-1240)
         height_secondary = self._mask_socket(nodes, self._texture_path_for_slot(submaterial, "TexSlot11"), x=-720, y=-1400)
@@ -2093,12 +2097,12 @@ class BuildersMixin:
         self._set_socket_default(_input_socket(shader_group, "Primary Color"), (1.0, 1.0, 1.0, 1.0))
         self._set_socket_default(_input_socket(shader_group, "Primary Alpha"), 1.0)
         self._set_socket_default(_input_socket(shader_group, "Primary Roughness"), 0.35)
-        self._set_socket_default(_input_socket(shader_group, "Primary Specular"), 0.0)
+        self._set_socket_default(_input_socket(shader_group, "Primary F0"), (*primary_terms.specular, 1.0))
         self._set_socket_default(_input_socket(shader_group, "Primary Normal"), (0.0, 0.0, 1.0))
         self._set_socket_default(_input_socket(shader_group, "Secondary Color"), (1.0, 1.0, 1.0, 1.0))
         self._set_socket_default(_input_socket(shader_group, "Secondary Alpha"), 1.0)
         self._set_socket_default(_input_socket(shader_group, "Secondary Roughness"), 0.35)
-        self._set_socket_default(_input_socket(shader_group, "Secondary Specular"), 0.0)
+        self._set_socket_default(_input_socket(shader_group, "Secondary F0"), (0.04, 0.04, 0.04, 1.0))
         self._set_socket_default(_input_socket(shader_group, "Secondary Normal"), (0.0, 0.0, 1.0))
         self._set_socket_default(_input_socket(shader_group, "Blend Mask"), 0.0)
         self._set_socket_default(_input_socket(shader_group, "POM Strength"), 0.0)
@@ -2108,13 +2112,13 @@ class BuildersMixin:
         self._link_group_input(links, primary.color, shader_group, "Primary Color")
         self._link_group_input(links, primary.alpha, shader_group, "Primary Alpha")
         self._link_group_input(links, primary.roughness, shader_group, "Primary Roughness")
-        self._link_group_input(links, primary.specular, shader_group, "Primary Specular")
+        self._link_group_input(links, primary_f0, shader_group, "Primary F0")
         self._link_group_input(links, primary.normal, shader_group, "Primary Normal")
         if secondary.color is not None:
             self._link_group_input(links, secondary.color, shader_group, "Secondary Color")
             self._link_group_input(links, secondary.alpha, shader_group, "Secondary Alpha")
             self._link_group_input(links, secondary.roughness, shader_group, "Secondary Roughness")
-            self._link_group_input(links, secondary.specular, shader_group, "Secondary Specular")
+            self._link_group_input(links, secondary_f0, shader_group, "Secondary F0")
             self._link_group_input(links, secondary.normal, shader_group, "Secondary Normal")
         self._link_group_input(links, blend_mask_socket, shader_group, "Blend Mask")
         if plan.template_key == "parallax_pom":
@@ -2175,6 +2179,37 @@ class BuildersMixin:
                         bias_value=self._parallax_bias_value(submaterial),
                     )
 
+
+    def _illum_roughness_socket(self, nodes: bpy.types.Nodes, roughness: Any, smoothness_scale: float) -> Any:
+        """Roughness after Illum's Smoothness = MatSpecColor.w x gloss map (``illum_utils.scaled_roughness``)."""
+        if roughness is None:
+            value = nodes.new("ShaderNodeValue")
+            value.outputs[0].default_value = 1.0 - smoothness_scale
+            return value.outputs[0]
+        links = nodes.id_data.links
+        smooth = nodes.new("ShaderNodeMath")
+        smooth.operation = "SUBTRACT"
+        smooth.inputs[0].default_value = 1.0
+        links.new(roughness, smooth.inputs[1])
+        scaled = nodes.new("ShaderNodeMath")
+        scaled.operation = "MULTIPLY_ADD"
+        links.new(smooth.outputs[0], scaled.inputs[0])
+        scaled.inputs[1].default_value = -smoothness_scale
+        scaled.inputs[2].default_value = 1.0
+        return scaled.outputs[0]
+
+    def _illum_f0_socket(self, nodes: bpy.types.Nodes, image_path: str | None, specular: tuple[float, float, float], *, x: int, y: int) -> Any:
+        """Illum Reflectance = MatSpecColor.rgb x the sRGB specular map; None (use the constant) without a map."""
+        image_node = self._image_node(nodes, image_path, x=x, y=y, is_color=True)
+        if image_node is None:
+            return None
+        multiply = nodes.new("ShaderNodeMixRGB")
+        multiply.blend_type = "MULTIPLY"
+        multiply.location = (x + 180, y)
+        multiply.inputs[0].default_value = 1.0
+        nodes.id_data.links.new(image_node.outputs[0], multiply.inputs[1])
+        multiply.inputs[2].default_value = (*specular, 1.0)
+        return multiply.outputs[0]
 
     def _build_nodraw_material(self, material: bpy.types.Material) -> None:
         nodes = material.node_tree.nodes
