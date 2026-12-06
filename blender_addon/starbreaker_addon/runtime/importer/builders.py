@@ -28,6 +28,7 @@ from .layer_blend_hal import hal_shift, hal_shift_sockets
 from ..illum_utils import blend_layer_terms as illum_blend_layer_terms, primary_terms as illum_primary_terms
 from .layer_blend_iridescence import apply_layer_blend_iridescence
 from .layer_blend_ao import apply_layer_blend_ao
+from .layer_blend_cloth import apply_layer_blend_cloth
 from .layer_blend_decals import apply_layer_blend_decals
 
 try:
@@ -480,7 +481,8 @@ class BuildersMixin:
         VRAM.
 
         This pass performs a standard dead-code-elimination sweep: start
-        from every ``ShaderNodeOutputMaterial``, walk *upstream* through
+        from every ``ShaderNodeOutputMaterial`` and ``ShaderNodeOutputAOV``
+        (an AOV feeds no shader but is read by a bake), walk *upstream* through
         ``node_tree.links``, mark every visited node as reachable, then
         remove every unmarked node.
 
@@ -500,7 +502,9 @@ class BuildersMixin:
             incoming.setdefault(link.to_node, set()).add(link.from_node)
 
         reachable: set[bpy.types.Node] = set()
-        stack: list[bpy.types.Node] = [n for n in nodes if n.bl_idname == "ShaderNodeOutputMaterial"]
+        stack: list[bpy.types.Node] = [
+            n for n in nodes if n.bl_idname in {"ShaderNodeOutputMaterial", "ShaderNodeOutputAOV"}
+        ]
         while stack:
             node = stack.pop()
             if node in reachable:
@@ -2560,6 +2564,7 @@ class BuildersMixin:
         apply_layer_blend_decals(self, nodes, submaterial, wear_factor_socket, principled_group)
         apply_layer_blend_iridescence(self, nodes, submaterial, principled_group)
         apply_layer_blend_ao(self, nodes, submaterial, principled_group)
+        apply_layer_blend_cloth(self, nodes, submaterial)
 
         # Normal map.
         normal_path = textures["normal"]

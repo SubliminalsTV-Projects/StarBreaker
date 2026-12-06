@@ -598,10 +598,13 @@ class LayersMixin:
         *,
         x: int,
         y: int,
+        falloff: float | None = None,
+        remap_start: float | None = None,
     ) -> Any:
         # Star Engine HardSurface wear (runtime.wear_utils): the primary
         # layer's TexSlot8 blend map thresholds max(WearBlendBase, instance
-        # wear) minus the vertex-alpha wear.
+        # wear) minus the vertex-alpha wear. ``falloff`` / ``remap_start``
+        # give one layer's own wear alpha (LayerBlend_V2 computes one per layer).
         primary_layer = submaterial.layer_manifest[0] if submaterial.layer_manifest else None
         params = primary_layer_wear_params(primary_layer)
         if params is None:
@@ -617,7 +620,9 @@ class LayersMixin:
         group_node.location = (x, y)
         group_node.label = "StarBreaker Wear"
         has_vertex_colors = submaterial.decoded_feature_flags.has_vertex_colors
-        self._set_socket_default(_input_socket(group_node, "Blend Falloff"), params.falloff)
+        self._set_socket_default(
+            _input_socket(group_node, "Blend Falloff"), params.falloff if falloff is None else falloff
+        )
         self._set_socket_default(
             _input_socket(group_node, "Wear Blend Base"), _float_public_param(submaterial, "WearBlendBase")
         )
@@ -625,7 +630,9 @@ class LayersMixin:
         self._set_socket_default(
             _input_socket(group_node, "Use Vertex Colors"), 1.0 if has_vertex_colors else 0.0
         )
-        self._set_socket_default(_input_socket(group_node, "Remap Start"), params.remap_start)
+        self._set_socket_default(
+            _input_socket(group_node, "Remap Start"), params.remap_start if remap_start is None else remap_start
+        )
         self._set_socket_default(_input_socket(group_node, "Use Damage"), 0.0)
         self._link_group_input(links, blend_node.outputs[0], group_node, "Blend Map")
         return _output_socket(group_node, "Wear Factor")

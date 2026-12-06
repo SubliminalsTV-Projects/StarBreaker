@@ -87,6 +87,18 @@ def _authored_param(layer: Any, name: str) -> float | None:
     return None
 
 
+def layer_shading_model(layer: Any) -> int:
+    """A layer's ``ShadingModel`` (``Layer.cfxb``; 0 when not authored)."""
+    value = _authored_param(layer, "ShadingModel") if layer is not None else None
+    return LAYER_DEFAULT_SHADING_MODEL if value is None else int(value)
+
+
+def layer_wear_falloff(layer: Any) -> float:
+    """A layer's ``WearDirtBlendFalloff`` (``Layer.cfxb``; 0.5 when not authored)."""
+    value = _authored_param(layer, "WearDirtBlendFalloff")
+    return LAYER_DEFAULT_WEAR_FALLOFF if value is None else value
+
+
 def primary_layer_wear_params(layer: Any) -> LayerWearParams | None:
     """Wear inputs from a primary ``LayerManifestEntry``; None without a blend map."""
     if layer is None:
@@ -101,13 +113,9 @@ def primary_layer_wear_params(layer: Any) -> LayerWearParams | None:
     )
     if blend_path is None:
         return None
-    falloff = _authored_param(layer, "WearDirtBlendFalloff")
-    shading_model = _authored_param(layer, "ShadingModel")
     return LayerWearParams(
         blend_map_path=blend_path,
         tiling=layer.uv_tiling if layer.uv_tiling is not None else 1.0,
-        falloff=LAYER_DEFAULT_WEAR_FALLOFF if falloff is None else falloff,
-        remap_start=remap_start_for_shading_model(
-            LAYER_DEFAULT_SHADING_MODEL if shading_model is None else int(shading_model)
-        ),
+        falloff=layer_wear_falloff(layer),
+        remap_start=remap_start_for_shading_model(layer_shading_model(layer)),
     )
