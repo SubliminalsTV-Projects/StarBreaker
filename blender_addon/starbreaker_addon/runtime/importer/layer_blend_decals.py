@@ -1,8 +1,69 @@
+"""LayerBlend_V2 diffuse decals, as GetLayerAttribs applies them.
+
+A vertex whose packed decal UV has 2 < u <= 3 (and no stencil v) reads the
+DiffuseDecalMap (TexSlot9); ``ApplyDiffuseDecals`` then lerps by
+``alpha = decal.a * (1 - wearAmt)``:
+
+    Albedo      = lerp(Albedo, decal.rgb, alpha)
+    Reflectance = lerp(Reflectance, DiffuseDecalSpec.rgb, alpha)
+    Smoothness  = lerp(Smoothness, DiffuseDecalGloss, alpha)
+
+The spec and gloss arrive as ``UnpackUnorm4(matData.decalParams)``: one byte
+each. ``DiffuseDecalGloss`` is a 0-255 slider (LayerBlendParams, default 10),
+so the shader sees gloss / 255; ``DiffuseDecalSpec`` is a linear colour
+(default 0.04). Roughness is 1 - smoothness, so the same lerp runs on it
+toward 1 - gloss / 255.
+"""
+
 from array import array
 
 
 DECAL_COORDINATES = "starbreaker_decal_coordinates"
 DECAL_LABEL = "StarBreaker LayerBlend Diffuse Decal"
+
+
+DEFAULT_DECAL_SPEC = (0.04, 0.04, 0.04)
+DEFAULT_DECAL_GLOSS = 10.0
+
+
+def _spec_triplet(value):
+    if isinstance(value, str):
+        value = value.split(",")
+    try:
+        values = tuple(float(v) for v in value)
+    except (TypeError, ValueError):
+        return None
+    return values[:3] if len(values) >= 3 else None
+
+
+def decal_terms(submaterial):
+    """The decal's (Reflectance, roughness): ``DiffuseDecalSpec`` and 1 - ``DiffuseDecalGloss`` / 255."""
+    params = submaterial.public_params
+    spec = _spec_triplet(params.get("DiffuseDecalSpec")) or DEFAULT_DECAL_SPEC
+    try:
+        gloss = float(params.get("DiffuseDecalGloss", DEFAULT_DECAL_GLOSS))
+    except (TypeError, ValueError):
+        gloss = DEFAULT_DECAL_GLOSS
+    smoothness = max(0.0, min(1.0, gloss / 255.0))
+    return tuple(max(0.0, min(1.0, c)) for c in spec), 1.0 - smoothness
+
+
+def _lerp_input(nodes, surface, name, alpha, value):
+    target = surface.inputs.get(name)
+    if target is None:
+        return
+    if target.is_linked:
+        current = target.links[0].from_socket
+    elif isinstance(target.default_value, (int, float)):
+        current = target.default_value
+    else:
+        current = tuple(target.default_value)
+    if name == "Roughness":
+        mixed = _math(nodes, "ADD", _math(nodes, "MULTIPLY", current, _math(nodes, "SUBTRACT", 1, alpha)),
+                      _math(nodes, "MULTIPLY", value, alpha))
+    else:
+        mixed = _mix(nodes, alpha, current, (*value, 1.0))
+    surface.id_data.links.new(mixed, target)
 
 
 def decode_decal_coordinates(rgba):
@@ -98,4 +159,9 @@ def apply_layer_blend_decals(importer, nodes, submaterial, wear_factor, surface)
     base = surface.inputs["Base Color"]
     first = base.links[0].from_socket if base.is_linked else tuple(base.default_value)
     links.new(_mix(nodes, alpha, first, image.outputs["Color"]), base)
+    spec, roughness = decal_terms(submaterial)
+    use_f0 = surface.inputs.get("Use F0")
+    reflectance = "F0" if use_f0 is not None and float(use_f0.default_value) >= 0.5 else "Specular Tint"
+    _lerp_input(nodes, surface, reflectance, alpha, spec)
+    _lerp_input(nodes, surface, "Roughness", alpha, roughness)
     return True
