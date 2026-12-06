@@ -26,6 +26,12 @@
 //! A backpack worn with no core hangs on a stand-in core's mount bone
 //! ([`super::stand_in`]); `character.stand_in_cores` records which.
 //!
+//! With `opts.conditional_clothing_parts`, each garment's conditional
+//! clothing zones are parts of their own (`<part>_<zone>`, see
+//! [`super::outfit`]) and `character.clothing` lists every worn item's
+//! clothing ([`clothing_sidecar`]), so a viewer can decide which of those
+//! parts to draw against what else is worn.
+//!
 //! The root scene instance gains a `character` object: the resolved CHF
 //! material customization (skin tone, blemishes, makeup, eye and hair
 //! colours — see [`super::customization`]) and the HumanSkin_V2 wrinkle
@@ -84,7 +90,7 @@ pub fn export_character_package(
     let item_defs = resolve_head_items(db, &chf.itemport, gender);
     let items = load_head_items(p4k, &item_defs);
     let assets = HeadAssets::load(p4k, chf.dna.gender_hash, chf.dna.variant_hash)?;
-    let outfit = Outfit::load(p4k, db, &chf, loadout);
+    let outfit = Outfit::load_with(p4k, db, &chf, loadout, opts.conditional_clothing_parts);
     // Neutral identity, every part, the head's blendshapes (a face clip's
     // expression blendshapes), the outfit and the clip.
     let mut rig = assets.character_rig(&chf.dna, &items, &outfit, animation)?;
@@ -106,12 +112,10 @@ pub fn export_character_package(
     let mut children = rig.part_payloads(name, |source| character_geometry_path(name, &source.skin_path))?;
     // The body (undersuit) and garments carry the tint palette they are worn
     // with, as an entity export of the item with `--geometry-tag` does.
-    let worn_items = outfit.body.iter().map(|b| (&b.item.geometry, &b.item.record))
-        .chain(outfit.garments.iter().map(|g| (&g.garment.geometry, &g.garment.record)));
-    for (geometry, record) in worn_items {
-        let stem = super::shared::stem(geometry);
-        if let Some(child) = children.iter_mut().find(|c| c.entity_name == stem) {
-            child.palette = db.record_by_id(record).and_then(|r| super::loadout::worn_palette(db, r, gender));
+    for (record, _, part, _, split_zones) in outfit.worn_clothing() {
+        let names: Vec<String> = std::iter::once(part.clone()).chain(split_zones.iter().map(|z| format!("{part}_{z}"))).collect();
+        for child in children.iter_mut().filter(|c| names.contains(&c.entity_name)) {
+            child.palette = db.record_by_id(&record).and_then(|r| super::loadout::worn_palette(db, r, gender));
         }
     }
 
@@ -218,6 +222,9 @@ pub fn export_character_package(
             .map(|m| json!({"core": m.core.item, "port": m.core.port, "skin": m.core.geometry, "bones": m.core.bones, "items": m.core.items}))
             .collect();
     }
+    if opts.conditional_clothing_parts {
+        character["clothing"] = clothing_sidecar(db, &outfit);
+    }
     let scene = export
         .files
         .iter_mut()
@@ -228,6 +235,60 @@ pub fn export_character_package(
     value["root_entity"]["character"] = character;
     scene.bytes = serde_json::to_vec_pretty(&value).expect("serialize scene.json");
     Ok(export)
+}
+
+/// `character.clothing`: every worn item (the body first) with its port,
+/// rig part, tags (each with its ancestors, as tag-tree paths), the ports it
+/// defines and its `SCItemClothingParams` chunks. A chunk whose zone was
+/// split out names its part (`<part>_<zone>`); its `conditions` are the
+/// record's `VisibilityConditions` as authored, tags as paths. The rule they
+/// feed is [`super::clothing::hidden_zones`].
+fn clothing_sidecar(db: &Database, outfit: &Outfit) -> serde_json::Value {
+    let paths = super::clothing::tag_paths(db);
+    let names = |tags: &[starbreaker_common::CigGuid]| -> Vec<String> {
+        tags.iter().map(|t| paths.get(t).cloned().unwrap_or_else(|| t.to_string())).collect()
+    };
+    outfit
+        .worn_clothing()
+        .into_iter()
+        .map(|(record, port, part, clothing, split_zones)| {
+            let chunks: Vec<serde_json::Value> = clothing
+                .chunks
+                .iter()
+                .map(|chunk| {
+                    let split = split_zones.iter().find(|z| z.eq_ignore_ascii_case(&chunk.zone));
+                    let conditions: Vec<serde_json::Value> = chunk
+                        .conditions
+                        .iter()
+                        .map(|c| {
+                            json!({"port_visibility": c.port_visibility.iter().map(|e| json!({
+                                "ports": e.ports,
+                                "active": names(&e.active),
+                                "skip": names(&e.skip),
+                                "disable": names(&e.disable),
+                            })).collect::<Vec<_>>()})
+                        })
+                        .collect();
+                    json!({
+                        "zone": chunk.zone,
+                        "layer": chunk.layer,
+                        "visible_layers": chunk.visible_layers,
+                        "conditions": conditions,
+                        "part": split.map(|z| format!("{part}_{z}")),
+                    })
+                })
+                .collect();
+            json!({
+                "item": db.record_by_id(&record).map(|r| db.resolve_string2(r.name_offset).rsplit('.').next().unwrap_or_default().to_owned()),
+                "port": port,
+                "part": part,
+                "tags": names(&clothing.tags),
+                "ports": clothing.ports,
+                "hidden_ports": clothing.hidden_ports,
+                "chunks": chunks,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

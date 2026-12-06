@@ -242,6 +242,7 @@ impl HeadAssets {
                 skeleton: skeleton.clone(),
                 source: source.clone(),
                 hidden_zones: Default::default(),
+                split_zones: Vec::new(),
             })
             .collect()
     }

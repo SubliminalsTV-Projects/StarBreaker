@@ -202,6 +202,12 @@ pub struct ExportOptions {
     #[serde(serialize_with = "crate::export_stamp::serialize_socpak_filter")]
     pub socpak_path_filter: Option<HashSet<String>>,
     pub geometry_tag: Option<String>,
+    /// Character packages: export each worn garment's conditional clothing
+    /// chunks (`VisibilityConditions`) as their own parts, whatever the
+    /// conditions say, and record every worn item's chunks, tags and ports
+    /// in `scene.json` (`character.clothing`) so a viewer can evaluate them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conditional_clothing_parts: bool,
 }
 
 impl Default for ExportOptions {
@@ -227,6 +233,7 @@ impl Default for ExportOptions {
             ui_only_files: false,
             socpak_path_filter: None,
             geometry_tag: None,
+            conditional_clothing_parts: false,
         }
     }
 }

@@ -438,3 +438,69 @@ fn a_worn_cores_mount_wins_over_the_undersuits() {
         assert!(stood.distance(worn) < 1e-3, "{tag}: stand-in mount {stood} vs worn core {worn}");
     }
 }
+
+/// Indices per mesh asset of a GLB-format character package, by file stem.
+fn package_indices(export: &starbreaker_3d::DecomposedExport, stem: &str) -> Option<usize> {
+    let file = export.files.iter().find(|f| {
+        let name = f.relative_path.rsplit('/').next().unwrap_or_default().to_lowercase();
+        name.ends_with(".glb") && name.trim_end_matches(".glb").trim_end_matches("_lod0") == stem
+    })?;
+    let (doc, _, _) = gltf::import_slice(&file.bytes).unwrap();
+    Some(doc.meshes().flat_map(|m| m.primitives()).filter_map(|p| p.indices().map(|a| a.count())).sum())
+}
+
+/// `conditional_clothing_parts`: the Geist ASD helmet worn alone (on the
+/// undersuit, with no torso) keeps its
+/// shroud (`theta_head_zone`, which the game shows only over a matching
+/// torso) as a part of its own, and `character.clothing` carries the
+/// condition the viewer evaluates. Without the flag the shroud is left out.
+#[test]
+fn conditional_chunks_export_as_tagged_parts() {
+    use starbreaker_3d::character::{Gender, default_wearer_chf, package::export_character_package, wear::dress_entries};
+    use starbreaker_3d::{ExportFormat, ExportKind, ExportOptions};
+    const HELMET: &str = "kap_combat_light_helmet_02_01_01";
+    const PART: &str = "m_kap_combat_light_helmet_02_01";
+    let Some(p4k) = p4k() else { return };
+    let dcb = db_bytes(&p4k);
+    let db = Database::from_bytes(&dcb).unwrap();
+    let chf_bytes = default_wearer_chf(&p4k, Gender::Male).unwrap();
+    let chf = starbreaker_chf::ChfFile::from_chf(&chf_bytes).unwrap().parse().unwrap();
+    // The helmet port is the undersuit's, as in the viewer's exports.
+    let placed = dress_entries(&db, &chf, &[], &["cds_undersuit_01_01_01".to_string(), HELMET.to_string()]).unwrap();
+    assert!(placed.unplaced.is_empty(), "{:?}", placed.unplaced);
+    let export = |conditional_clothing_parts| {
+        let opts = ExportOptions {
+            kind: ExportKind::Decomposed,
+            format: ExportFormat::Glb,
+            texture_mip: 6,
+            conditional_clothing_parts,
+            ..ExportOptions::default()
+        };
+        export_character_package(&p4k, &db, &chf_bytes, "geist", &opts, &Default::default(), &placed.entries).unwrap()
+    };
+
+    let plain = export(false);
+    assert_eq!(package_indices(&plain, PART), Some(78_444), "shell + visor; the shroud's condition fails alone");
+    assert_eq!(package_indices(&plain, &format!("{PART}_theta_head_zone")), None);
+
+    let split = export(true);
+    assert_eq!(package_indices(&split, PART), Some(78_444), "shell + visor");
+    assert_eq!(package_indices(&split, &format!("{PART}_theta_head_zone")), Some(26_226), "the shroud");
+
+    let scene = split.files.iter().find(|f| f.relative_path.ends_with("/scene.json")).unwrap();
+    let scene: serde_json::Value = serde_json::from_slice(&scene.bytes).unwrap();
+    let clothing = scene["root_entity"]["character"]["clothing"].as_array().expect("character.clothing");
+    let helmet = clothing.iter().find(|c| c["item"] == HELMET).expect("the helmet's clothing");
+    assert_eq!(helmet["part"], PART);
+    let shroud = helmet["chunks"].as_array().unwrap().iter().find(|c| c["zone"] == "theta_head_zone").expect("shroud chunk");
+    assert_eq!(shroud["part"], format!("{PART}_theta_head_zone"));
+    assert_eq!(shroud["layer"], 2);
+    let test = &shroud["conditions"][0]["port_visibility"][0];
+    assert_eq!(test["ports"], serde_json::json!(["Armor_Torso"]));
+    let active: Vec<&str> = test["active"].as_array().unwrap().iter().filter_map(|t| t.as_str()).collect();
+    for tag in ["Global/Manufacturer", "Armor/FPS/Archetype/Combat", "Armor/FPS/Type/Light", "Theta/Variant"] {
+        assert!(active.contains(&tag), "{tag} in {active:?}");
+    }
+    let tags: Vec<&str> = helmet["tags"].as_array().unwrap().iter().filter_map(|t| t.as_str()).collect();
+    assert!(tags.contains(&"Global/Manufacturer"), "an item's tags carry their ancestors: {tags:?}");
+}

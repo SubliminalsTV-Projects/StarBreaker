@@ -29,6 +29,8 @@
 //! - [`Clothing`] / [`ClothingChunk`] / [`VisibilityCondition`] /
 //!   [`PortVisibility`]: an item's layers, tags and ports, from
 //!   [`clothing_params`]; [`Worn`]: an item on its port.
+//! - [`tag_paths`]: each tag's path in the tree (`Armor/FPS/Type/Light`),
+//!   for naming tags outside the export.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -263,6 +265,32 @@ fn tag_parents(db: &Database) -> HashMap<CigGuid, CigGuid> {
         }
     }
     parents
+}
+
+/// Every tag's path in the tag tree: the `tagName`s of its ancestors and
+/// its own, joined by `/` (`Armor/FPS/Type/Light`).
+pub fn tag_paths(db: &Database) -> HashMap<CigGuid, String> {
+    let parents = tag_parents(db);
+    let names: HashMap<CigGuid, String> = db
+        .records_by_type_name("Tag")
+        .filter_map(|tag| match query(db, tag, "tagName").first() {
+            Some(Value::String(name)) => Some((tag.id, (*name).to_owned())),
+            _ => None,
+        })
+        .collect();
+    names
+        .keys()
+        .map(|&id| {
+            let mut path = Vec::new();
+            for tag in with_ancestors(vec![id], &parents) {
+                if let Some(name) = names.get(&tag) {
+                    path.push(name.as_str());
+                }
+            }
+            path.reverse();
+            (id, path.join("/"))
+        })
+        .collect()
 }
 
 /// `tags`, each followed by its ancestors, without repeats.

@@ -120,6 +120,7 @@ fn rig(blendshapes: Option<BlendShapes>) -> CharacterRig {
             name: "teeth".into(),
             source: Arc::new(PartSource::from_head_mesh("teeth.skin", &part)),
             hidden_zones: Default::default(),
+            split_zones: Vec::new(),
             mesh: part,
             skeleton: BindPoseSkeleton {
                 bones: vec![head_bone("jaw", None, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]), head_bone("root", None, [0.0; 3], [0.0; 3])],
@@ -298,6 +299,28 @@ fn fully_covered_parts_are_not_written() {
     rig.parts[0].hidden_zones = [7, 8].into();
     assert!(rig.part_payloads("root", |_| String::new()).unwrap().is_empty());
     assert_eq!(rig.bones().len(), 2);
+}
+
+/// A split zone's submeshes leave their part and are written as a part of
+/// their own, named and pathed after the zone, even when the zone is
+/// covered: whoever reads the package decides whether it shows.
+#[test]
+fn split_zones_are_written_as_their_own_parts() {
+    let mut rig = zoned_rig();
+    let shroud = crate::character::clothing::zone_hash("theta_head_zone");
+    Arc::get_mut(&mut rig.parts[0].source).unwrap().zones[0] = Some(shroud);
+    rig.parts[0].split_zones = vec!["theta_head_zone".into()];
+    let path = |s: &PartSource| format!("Characters/x/{}", s.skin_path);
+    let payloads = rig.part_payloads("root", path).unwrap();
+    let names: Vec<&str> = payloads.iter().map(|p| p.entity_name.as_str()).collect();
+    assert_eq!(names, ["teeth", "teeth_theta_head_zone"]);
+    assert_eq!(payloads[0].mesh.positions, [[2.0, 0.0, 1.0], [3.0, 0.0, 1.0], [2.0, 1.0, 1.0]], "the zone left its part");
+    assert_eq!((payloads[1].mesh.submeshes.len(), payloads[1].mesh.positions.len()), (1, 3));
+    assert_eq!(payloads[0].geometry_path, "Characters/x/teeth.skin");
+    assert_eq!(payloads[1].geometry_path, "Characters/x/teeth_theta_head_zone.skin");
+    rig.parts[0].hidden_zones = [shroud, 8].into();
+    let payloads = rig.part_payloads("root", path).unwrap();
+    assert_eq!(payloads.iter().map(|p| p.entity_name.as_str()).collect::<Vec<_>>(), ["teeth_theta_head_zone"]);
 }
 
 fn json_chunk(glb: &[u8]) -> serde_json::Value {

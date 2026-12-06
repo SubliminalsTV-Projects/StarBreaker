@@ -56,6 +56,9 @@ pub(crate) struct CharacterPart {
     /// Clothing zones other worn items cover: the source's submeshes in
     /// them are not written ([`CharacterRig::part_payloads`]).
     pub hidden_zones: HashSet<u32>,
+    /// Clothing zones (`EMeshChunks` names) whose submeshes are written as
+    /// parts of their own, `<name>_<zone>`.
+    pub split_zones: Vec<String>,
 }
 
 impl CharacterPart {
@@ -178,6 +181,8 @@ impl CharacterRig {
     /// to the part's shape, without the submeshes in its `hidden_zones`
     /// (a part with none left is not written), with the source's `.mtl` and
     /// NMC; `geometry_path` names the payload's geometry from the source.
+    /// The submeshes of each of its `split_zones` follow as a payload of
+    /// their own, named and pathed with the zone as a suffix.
     pub(crate) fn part_payloads(
         &self,
         root: &str,
@@ -186,17 +191,27 @@ impl CharacterRig {
         let mut payloads = Vec::with_capacity(self.parts.len());
         for p in &self.parts {
             let mut mesh = p.source.reshaped(&p.mesh, &p.joint_names())?;
-            if !p.hidden_zones.is_empty() {
-                let visible = p.source.visible_submeshes(&p.hidden_zones);
-                if visible.is_empty() {
-                    continue;
+            let (materials, nmc) = (p.source.materials.clone(), p.source.nmc.clone());
+            let mut hidden = p.hidden_zones.clone();
+            let mut split = Vec::new();
+            for zone in &p.split_zones {
+                let hash = super::clothing::zone_hash(zone);
+                hidden.insert(hash);
+                let own: Vec<usize> =
+                    (0..mesh.submeshes.len()).filter(|&i| p.source.zones.get(i).copied().flatten() == Some(hash)).collect();
+                if !own.is_empty() {
+                    let path = zone_geometry_path(&geometry_path(&p.source), zone);
+                    split.push(part_payload(root, format!("{}_{zone}", p.name), path, mesh.subset(&own).0, materials.clone(), nmc.clone()));
                 }
+            }
+            let visible = p.source.visible_submeshes(&hidden);
+            if hidden.is_empty() || !visible.is_empty() {
                 if visible.len() < mesh.submeshes.len() {
                     mesh = mesh.subset(&visible).0;
                 }
+                payloads.push(part_payload(root, p.name.clone(), geometry_path(&p.source), mesh, materials, nmc));
             }
-            let (materials, nmc) = (p.source.materials.clone(), p.source.nmc.clone());
-            payloads.push(part_payload(root, p.name.clone(), geometry_path(&p.source), mesh, materials, nmc));
+            payloads.extend(split);
         }
         Ok(payloads)
     }
@@ -248,6 +263,18 @@ impl CharacterRig {
         };
         let mut loaders = GlbLoaders { load_textures: &mut |_, _| None, load_interior_mesh: &mut |_| None };
         gltf::write_glb(input, &mut loaders, &opts).map_err(|e| CharacterError::GlbEmit(e.to_string()))
+    }
+}
+
+/// `path` with `_<zone>` added to its file stem (empty stays empty).
+fn zone_geometry_path(path: &str, zone: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let file = path.rfind('/').map_or(0, |i| i + 1);
+    match path[file..].rfind('.') {
+        Some(dot) => format!("{}_{zone}{}", &path[..file + dot], &path[file + dot..]),
+        None => format!("{path}_{zone}"),
     }
 }
 

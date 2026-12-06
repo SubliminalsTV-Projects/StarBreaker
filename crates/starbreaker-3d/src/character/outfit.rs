@@ -12,6 +12,10 @@
 //!   resolved for the package writer to place, with the bones they hang on
 //!   for the rig's skeleton: from the `.skin` of the garment whose port each
 //!   is on, or of a stand-in core ([`super::stand_in`]).
+//!   [`Outfit::load_with`] `conditional_parts`: a garment's zones that
+//!   `VisibilityConditions` decide are never covered: they become parts of
+//!   their own ([`GarmentMesh::split_zones`]), for a viewer that evaluates
+//!   the conditions against what else is worn ([`Outfit::worn_clothing`]).
 //! - [`Outfit::with_body`]: just a body, nothing covered.
 //! - [`Outfit::wears`]: whether a CHF head item is worn (not on a hidden
 //!   port); [`Outfit::hides_geometry`]: whether a CHF item with that `.skin`
@@ -27,7 +31,7 @@ use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
 
 use super::body::{Body, load_chf_body};
-use super::clothing::{Worn, clothing_params, hidden_zones};
+use super::clothing::{Clothing, Worn, clothing_params, hidden_zones, zone_hash};
 use super::head_skin::{BindPoseSkeleton, HeadMesh};
 use super::items::{HeadItemMesh, load_skin_part};
 use super::loadout::{Garment, LoadoutEntry, pick_worn_variant, resolve_garments};
@@ -46,6 +50,9 @@ pub struct GarmentMesh {
     pub(crate) source: Arc<PartSource>,
     /// Zone hashes other worn items cover.
     pub hidden_zones: HashSet<u32>,
+    /// Zones of the garment's conditional chunks, each exported as a part
+    /// of its own (`Outfit::load` with `conditional_parts`; else none).
+    pub split_zones: Vec<String>,
 }
 
 /// A character's body and garments (see the module docs).
@@ -54,6 +61,8 @@ pub struct Outfit {
     pub body: Option<Body>,
     /// Zone hashes of the body the garments cover.
     pub body_hidden_zones: HashSet<u32>,
+    /// The body's `SCItemClothingParams`, tags and ports.
+    pub body_clothing: Clothing,
     pub garments: Vec<GarmentMesh>,
     /// Rigid items worn on bones ([`super::props`]); their meshes are loaded
     /// by the package writer, which places them on the rig's bones.
@@ -82,6 +91,12 @@ impl Outfit {
     /// The CHF character's body dressed in the `loadout` (empty: just the
     /// body). Garments that fail to load are reported on stderr and skipped.
     pub fn load(p4k: &MappedP4k, db: &Database, chf: &ChfData, loadout: &[LoadoutEntry]) -> Self {
+        Self::load_with(p4k, db, chf, loadout, false)
+    }
+
+    /// [`Self::load`]; `conditional_parts` splits out each garment's
+    /// conditional chunks (see the module docs).
+    pub fn load_with(p4k: &MappedP4k, db: &Database, chf: &ChfData, loadout: &[LoadoutEntry], conditional_parts: bool) -> Self {
         let body = load_chf_body(p4k, db, chf);
         if loadout.is_empty() {
             return Self::with_body(body);
@@ -112,12 +127,12 @@ impl Outfit {
         let garments: Vec<GarmentMesh> = garments
             .into_iter()
             .zip(hidden)
-            .map(|((garment, mesh, skeleton, source), hidden_zones)| GarmentMesh {
-                garment,
-                mesh,
-                skeleton,
-                source: Arc::new(source),
-                hidden_zones,
+            .map(|((garment, mesh, skeleton, source), mut hidden_zones)| {
+                let split_zones = if conditional_parts { conditional_zones(&garment.clothing) } else { Vec::new() };
+                for zone in &split_zones {
+                    hidden_zones.remove(&zone_hash(zone));
+                }
+                GarmentMesh { garment, mesh, skeleton, source: Arc::new(source), hidden_zones, split_zones }
             })
             .collect();
         let hidden = hidden_ports_under(&chf.itemport, &worn.hidden_ports);
@@ -134,7 +149,29 @@ impl Outfit {
             .collect();
         let mounts = worn.stand_ins.iter().filter_map(|core| stand_in_mount(p4k, core)).collect();
         let worn_mounts = prop_mounts(&worn.props, &garments);
-        Self { body, body_hidden_zones, garments, props: worn.props, mounts, worn_mounts, hidden_chf_ports, hidden_chf_geometry }
+        Self {
+            body,
+            body_hidden_zones,
+            body_clothing,
+            garments,
+            props: worn.props,
+            mounts,
+            worn_mounts,
+            hidden_chf_ports,
+            hidden_chf_geometry,
+        }
+    }
+
+    /// Every worn item's clothing: `(item record, port, part name, clothing,
+    /// split zones)`, the body first. The part name is the rig part's
+    /// ([`super::shared::stem`] of its `.skin`); a split zone's part is
+    /// `<part>_<zone>`.
+    pub fn worn_clothing(&self) -> Vec<(starbreaker_common::CigGuid, &str, String, &Clothing, &[String])> {
+        let body = self.body.iter().map(|b| (b.item.record, b.item.port.as_str(), stem(&b.item.geometry), &self.body_clothing, &[][..]));
+        let garments = self.garments.iter().map(|g| {
+            (g.garment.record, g.garment.port.as_str(), stem(&g.garment.geometry), &g.garment.clothing, g.split_zones.as_slice())
+        });
+        body.chain(garments).collect()
     }
 
     /// Whether the CHF item `item` is worn (its port is not hidden).
@@ -156,6 +193,7 @@ impl Outfit {
             skeleton: b.skeleton.clone(),
             source: b.source.clone(),
             hidden_zones: self.body_hidden_zones.clone(),
+            split_zones: Vec::new(),
         });
         let garments = self.garments.iter().map(|g| CharacterPart {
             name: stem(&g.garment.geometry),
@@ -163,9 +201,21 @@ impl Outfit {
             skeleton: g.skeleton.clone(),
             source: g.source.clone(),
             hidden_zones: g.hidden_zones.clone(),
+            split_zones: g.split_zones.clone(),
         });
         body.chain(garments).collect()
     }
+}
+
+/// The zones of `clothing`'s chunks that have `VisibilityConditions`, once each.
+fn conditional_zones(clothing: &Clothing) -> Vec<String> {
+    let mut zones: Vec<String> = Vec::new();
+    for chunk in clothing.chunks.iter().filter(|c| !c.conditions.is_empty()) {
+        if !zones.iter().any(|z| z.eq_ignore_ascii_case(&chunk.zone)) {
+            zones.push(chunk.zone.clone());
+        }
+    }
+    zones
 }
 
 /// The bone each prop hangs on (with its ancestors) out of the skeleton of
