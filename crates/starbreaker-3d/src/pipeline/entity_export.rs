@@ -293,6 +293,7 @@ fn load_geometry_parts(
         }
     }
     place_cdf_part(&mut mesh, &resolved.parts[0], &skeleton_bones);
+    let (primary_nmc, primary_submeshes) = (nmc.clone(), mesh.submeshes.len());
 
     // Merge additional parts (CA_BONE/CA_SKIN attachments from CDF).
     let no_tex_opts = ExportOptions {
@@ -317,6 +318,9 @@ fn load_geometry_parts(
     }
 
     if !nmc_covers_mesh_submesh_nodes(nmc.as_ref(), &mesh) {
+        if let Some(primary_nmc) = primary_nmc.as_ref() {
+            bake_part_nmc_nodes(&mut mesh, primary_submeshes, primary_nmc, &resolved.parts[0], &skeleton_bones);
+        }
         if let Some(skeleton_nmc) = synthesize_nmc_from_bones(&mesh, &skeleton_bones) {
             if rebase_mesh_submeshes_to_bone_space(&mut mesh, &skeleton_bones) {
                 nmc = Some(skeleton_nmc);
@@ -389,6 +393,84 @@ fn transform_mesh_by_bone(mesh: &mut crate::Mesh, bone: &crate::skeleton::Bone, 
     let world = glam::Affine3A::from_mat4(bone_world_transform(bone));
     mesh.transform(world * local);
     mesh.skin = Some(crate::mesh_rig::Skin::rigid(&bone.name, mesh.positions.len()));
+}
+
+/// Keep a CDF part's own NMC node transforms when the skeleton replaces its NMC.
+///
+/// A part's vertices are in their NMC node's space (the Arclight body's
+/// `display` node turns its ammo screen and lifts it onto the back of the
+/// slide). Once the merged mesh is rebased onto the skeleton,
+/// `node_parent_index` is read as a bone, so a node with its own
+/// `bone_to_world` would lose it and the screen would hang under the frame.
+/// The first `count` submeshes are the part's: each such node's transform is
+/// baked into its vertices (inside the part's placement on its bone), and the
+/// submesh then rides that bone. Vertices shared across nodes are left alone.
+fn bake_part_nmc_nodes(
+    mesh: &mut crate::Mesh,
+    count: usize,
+    part_nmc: &nmc::NodeMeshCombo,
+    part: &GeometryPart,
+    bones: &[crate::skeleton::Bone],
+) {
+    let node_affine = |index: u16| {
+        let node = part_nmc.nodes.get(index as usize)?;
+        (!crate::gltf::is_identity_or_zero(&node.bone_to_world)).then(|| {
+            glam::Affine3A::from_mat4(glam::Mat4::from_cols_array(&crate::gltf::mat3x4_to_gltf(&node.bone_to_world)))
+        })
+    };
+    let bone = part
+        .bone_name
+        .as_deref()
+        .and_then(|name| bones.iter().position(|b| b.name.eq_ignore_ascii_case(name)));
+    let place = bone.map_or(glam::Affine3A::IDENTITY, |i| {
+        glam::Affine3A::from_mat4(bone_world_transform(&bones[i])) * part.pose.bone_local(&bones[i])
+    });
+    let moved: Vec<Option<glam::Affine3A>> = (0..mesh.submeshes.len())
+        .map(|i| (i < count).then(|| node_affine(mesh.submeshes[i].node_parent_index)).flatten())
+        .collect();
+    if moved.iter().all(Option::is_none) {
+        return;
+    }
+    // vertex -> its submesh's node transform, or None when submeshes disagree
+    let mut owner = std::collections::HashMap::<u32, Option<usize>>::new();
+    for (i, submesh) in mesh.submeshes.iter().enumerate() {
+        let start = (submesh.first_index as usize).min(mesh.indices.len());
+        let end = (start + submesh.num_indices as usize).min(mesh.indices.len());
+        let key = moved[i].map(|_| i);
+        for &v in &mesh.indices[start..end] {
+            owner
+                .entry(v)
+                .and_modify(|o| {
+                    if o.map(|j| moved[j]) != key.map(|j| moved[j]) {
+                        *o = None
+                    }
+                })
+                .or_insert(key);
+        }
+    }
+    for (v, i) in owner {
+        let Some(node) = i.and_then(|i| moved[i]) else { continue };
+        let affine = place * node * place.inverse();
+        let linear = glam::Mat3::from(affine.matrix3);
+        let v = v as usize;
+        if let Some(p) = mesh.positions.get_mut(v) {
+            *p = affine.transform_point3(glam::Vec3::from(*p)).into();
+        }
+        if let Some(n) = mesh.normals.as_mut().and_then(|n| n.get_mut(v)) {
+            *n = (linear.inverse().transpose() * glam::Vec3::from(*n)).normalize_or_zero().into();
+        }
+        if let Some(t) = mesh.tangents.as_mut().and_then(|t| t.get_mut(v)) {
+            let xyz = (linear * glam::Vec3::new(t[0], t[1], t[2])).normalize_or_zero();
+            *t = [xyz.x, xyz.y, xyz.z, t[3]];
+        }
+    }
+    if let Some(bone) = bone {
+        for (submesh, node) in mesh.submeshes.iter_mut().zip(&moved) {
+            if node.is_some() {
+                submesh.node_parent_index = bone as u16;
+            }
+        }
+    }
 }
 
 pub(crate) fn rebase_mesh_submeshes_to_bone_space(
@@ -955,6 +1037,32 @@ mod tests {
             Some(&primary_cgf_nmc),
             &mesh
         ));
+    }
+
+    /// The Arclight body: its `display` node turns the ammo screen and lifts it
+    /// onto the slide. When the skeleton replaces the body's NMC that node is
+    /// baked in and the screen rides the body's bone; the `body` node's
+    /// triangle (identity) is untouched.
+    #[test]
+    fn bake_part_nmc_nodes_keeps_a_node_transform_through_the_skeleton() {
+        let mut mesh = tangent_triangle();
+        let second = tangent_triangle();
+        mesh.merge_from(second);
+        mesh.submeshes[1].node_parent_index = 1;
+        let mut display = nmc_node("display", Some(0));
+        // 90 degrees about +Z, then up 5
+        display.bone_to_world = [[0.0, -1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 5.0]];
+        let part_nmc = NodeMeshCombo { nodes: vec![nmc_node("body", None), display], material_indices: vec![0, 0] };
+        let mut root = rotated_bone("root");
+        (root.world_position, root.world_rotation) = ([0.0; 3], [1.0, 0.0, 0.0, 0.0]);
+        let bones = [root, rotated_bone("weapon_term")];
+        let part = GeometryPart { path: "body.cgf".into(), bone_name: Some("root".into()), material_override: None, pose: AttachPose::default() };
+        bake_part_nmc_nodes(&mut mesh, 2, &part_nmc, &part, &bones);
+        let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
+        assert!(close(mesh.positions[1], [1.0, 0.0, 0.0]), "body node untouched");
+        assert!(close(mesh.positions[4], [0.0, 1.0, 5.0]), "{:?}", mesh.positions[4]);
+        assert!(close(mesh.positions[5], [-1.0, 0.0, 5.0]), "{:?}", mesh.positions[5]);
+        assert_eq!(mesh.submeshes[1].node_parent_index, 0, "rides the part's bone, not bone 1");
     }
 
     fn nmc_node(name: &str, parent_index: Option<u16>) -> NmcNode {
