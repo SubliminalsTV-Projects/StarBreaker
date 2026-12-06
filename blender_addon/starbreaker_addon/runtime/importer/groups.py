@@ -1279,13 +1279,17 @@ class GroupsMixin:
             Alpha               float   (default 1)
             Emission Color      color   (default black)
             Emission Strength   float   (default 0)
+            F0                  color   (engine Reflectance; default 0.04)
+            Use F0              float   (1 = IOR, Specular Tint and Specular IOR Level come from F0
+                                         through "StarBreaker Engine F0"; 0 = IOR 1.5, the Specular
+                                         Tint input and level 0.5)
 
         Outputs:
             Shader              shader
         """
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Runtime Principled",
-            "principled_v3",
+            "principled_v4",
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
@@ -1293,12 +1297,14 @@ class GroupsMixin:
                 "ShaderNodeNormalMap": 1,
                 "ShaderNodeBump": 1,
                 "ShaderNodeNewGeometry": 1,
-                "ShaderNodeMix": 2,
+                "ShaderNodeMix": 4,
+                "ShaderNodeMixRGB": 1,
+                "ShaderNodeGroup": 1,
             },
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
             "StarBreaker Runtime Principled",
-            signature="principled_v3",
+            signature="principled_v4",
             inputs=[
                 ("Base Color", "NodeSocketColor"),
                 ("Roughness", "NodeSocketFloat"),
@@ -1313,10 +1319,12 @@ class GroupsMixin:
                 ("Alpha", "NodeSocketFloat"),
                 ("Emission Color", "NodeSocketColor"),
                 ("Emission Strength", "NodeSocketFloat"),
+                ("F0", "NodeSocketColor"),
+                ("Use F0", "NodeSocketFloat"),
             ],
             outputs=[("Shader", "NodeSocketShader")],
         )
-        if group_tree.get("starbreaker_runtime_built_signature") == "principled_v3":
+        if group_tree.get("starbreaker_runtime_built_signature") == "principled_v4":
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
@@ -1334,6 +1342,8 @@ class GroupsMixin:
         _set_group_input_default(group_input, "Alpha", 1.0)
         _set_group_input_default(group_input, "Emission Color", (0.0, 0.0, 0.0, 1.0))
         _set_group_input_default(group_input, "Emission Strength", 0.0)
+        _set_group_input_default(group_input, "F0", (0.04, 0.04, 0.04, 1.0))
+        _set_group_input_default(group_input, "Use F0", 0.0)
 
         # Normal map chain: NormalMap driven by Normal Color + Strength.
         normal_map = nodes.new("ShaderNodeNormalMap")
@@ -1374,9 +1384,32 @@ class GroupsMixin:
         principled = nodes.new("ShaderNodeBsdfPrincipled")
         principled.location = (220, 0)
         principled.label = "StarBreaker Surface"
-        principled.inputs["IOR"].default_value = 1.5
-        principled.inputs["Specular IOR Level"].default_value = 0.5
-        links.new(_output_socket(group_input, "Specular Tint"), principled.inputs["Specular Tint"])
+        # Specular: an engine F0 colour (LayerBlend Reflectance) through "StarBreaker Engine F0" when
+        # Use F0 is 1, else the dielectric IOR 1.5 scaled by the Specular Tint input.
+        engine_f0 = nodes.new("ShaderNodeGroup")
+        engine_f0.node_tree = ensure_engine_f0_group(self)
+        engine_f0.location = (-200, 260)
+        links.new(_output_socket(group_input, "F0"), engine_f0.inputs[0])
+        use_f0 = _output_socket(group_input, "Use F0")
+
+        def by_f0(off_value, f0_socket, target, location):
+            mix = nodes.new("ShaderNodeMix")
+            mix.data_type = "FLOAT"
+            mix.location = location
+            links.new(use_f0, mix.inputs[0])
+            mix.inputs[2].default_value = off_value
+            links.new(f0_socket, mix.inputs[3])
+            links.new(mix.outputs[0], target)
+
+        by_f0(1.5, _output_socket(engine_f0, "IOR"), principled.inputs["IOR"], (0, 340))
+        by_f0(0.5, _output_socket(engine_f0, "Specular Level"), principled.inputs["Specular IOR Level"], (0, 300))
+        tint_mix = nodes.new("ShaderNodeMixRGB")
+        tint_mix.blend_type = "MIX"
+        tint_mix.location = (0, 260)
+        links.new(use_f0, tint_mix.inputs[0])
+        links.new(_output_socket(group_input, "Specular Tint"), tint_mix.inputs[1])
+        links.new(_output_socket(engine_f0, "Specular Tint"), tint_mix.inputs[2])
+        links.new(tint_mix.outputs[0], principled.inputs["Specular Tint"])
         links.new(_output_socket(group_input, "Base Color"), _input_socket(principled, "Base Color"))
         links.new(_output_socket(group_input, "Roughness"), _input_socket(principled, "Roughness"))
         links.new(_output_socket(group_input, "Metallic"), _input_socket(principled, "Metallic"))
@@ -1392,7 +1425,7 @@ class GroupsMixin:
         links.new(bump_toggle.outputs[1], _input_socket(principled, "Normal"))
 
         links.new(principled.outputs[0], group_output.inputs["Shader"])
-        group_tree["starbreaker_runtime_built_signature"] = "principled_v3"
+        group_tree["starbreaker_runtime_built_signature"] = "principled_v4"
         return group_tree
 
     def _ensure_runtime_hardsurface_stencil_group(self) -> bpy.types.ShaderNodeTree:

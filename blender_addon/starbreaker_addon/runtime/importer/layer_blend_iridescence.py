@@ -104,6 +104,12 @@ def apply_layer_blend_iridescence(importer, nodes, submaterial, principled):
     tint.inputs[2].default_value = (offset,) * 3
     tint_out = tint.outputs[0]
 
+    use_f0 = principled.inputs.get("Use F0") if hasattr(principled.inputs, "get") else None
+    if use_f0 is not None and float(use_f0.default_value) >= 0.5:
+        # Engine F0 model: Reflectance is the F0 input; Reflectance = saturate(Reflectance * tint).
+        f0 = _source(principled.inputs["F0"])
+        _connect(principled, principled.inputs["F0"], _mix(nodes, 1.0, f0, tint_out, multiply=True, clamp=True))
+        return True
     # Metal reflectance is the Base Color; a dielectric's is the Specular Tint.
     metallic = _source(principled.inputs["Metallic"])
     base = _source(principled.inputs["Base Color"])

@@ -4,6 +4,8 @@
 material declares ``%WEAR_DIRT_AO_VERTEX``; then ``Albedo *= AO`` and
 ``Reflectance *= AO``. The vertex colour is a BYTE_COLOR attribute, which
 Blender reads through the sRGB curve, so the raw byte is recovered first.
+Reflectance is the surface's F0 when it takes one (``Use F0`` = 1, set by
+``layer_blend_color``), else its Specular Tint.
 """
 
 from __future__ import annotations
@@ -61,6 +63,12 @@ def _multiply_input(nodes, surface, name, factor):
     surface.id_data.links.new(node.outputs[0], target)
 
 
+def reflectance_input(surface):
+    """The surface input that holds Reflectance: F0 under the engine F0 model, else Specular Tint."""
+    use_f0 = surface.inputs.get("Use F0") if hasattr(surface.inputs, "get") else None
+    return "F0" if use_f0 is not None and float(use_f0.default_value) >= 0.5 else "Specular Tint"
+
+
 def apply_layer_blend_ao(importer, nodes, submaterial, surface):
     if submaterial.shader_family != "LayerBlend_V2":
         return False
@@ -79,5 +87,5 @@ def apply_layer_blend_ao(importer, nodes, submaterial, surface):
     if ao is None:
         return False
     _multiply_input(nodes, surface, "Base Color", ao)
-    _multiply_input(nodes, surface, "Specular Tint", ao)
+    _multiply_input(nodes, surface, reflectance_input(surface), ao)
     return True

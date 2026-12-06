@@ -11,6 +11,11 @@ spec.loader.exec_module(module)
 
 
 class LayerBlendColorTests(unittest.TestCase):
+    SURFACE_INPUTS = ("Base Color", "Specular Tint", "Metallic", "F0", "Use F0")
+
+    def _surface(self, id_data=None):
+        return SimpleNamespace(id_data=id_data, inputs={key: SimpleNamespace(default_value=None) for key in self.SURFACE_INPUTS})
+
     def test_named_sparse_base_and_wear_layers_are_routed_independently(self):
         layers = [SimpleNamespace(index=i, name=name) for i, name in enumerate(
             ("BaseLayer2", "BaseLayer3", "BaseLayer4", "WearLayer2", "WearLayer3", "WearLayer4"))]
@@ -21,15 +26,14 @@ class LayerBlendColorTests(unittest.TestCase):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: image, _apply_uv_tiling=lambda *args, **kwargs: None)
         record = SimpleNamespace(shader_family="LayerBlend_V2", layer_manifest=layers,
             texture_slots=[SimpleNamespace(role="blend_mask", export_path="mask")], public_params={})
-        surface = SimpleNamespace(id_data=image.id_data,
-            inputs={key: SimpleNamespace(default_value=None) for key in ("Base Color", "Specular Tint", "Metallic")})
-        with patch.object(module, "_blend_layers", return_value=((.1,) * 3, (.2,) * 3, 0)) as blend:
+        surface = self._surface(image.id_data)
+        with patch.object(module, "_blend_layers", return_value=((.1,) * 3, (.2,) * 3)) as blend:
             self.assertTrue(module.apply_layer_blend_color(importer, nodes, record, None, .5, surface))
             self.assertEqual(blend.call_args_list[0].args[2], [None, *layers[:3]])
             self.assertEqual(blend.call_args_list[1].args[2], [None, *layers[3:]])
 
-    def test_plain_blend_values_are_set_on_the_surface_not_linked(self):
-        # A material with one base layer and no wear never builds a mix node, so a value stays plain.
+    def test_surface_takes_albedo_and_f0_with_no_metallic(self):
+        # The lighting takes Albedo and Reflectance as they are: Base Color = Albedo, Metallic 0, F0 = Reflectance.
         class Socket:
             pass
 
@@ -44,12 +48,24 @@ class LayerBlendColorTests(unittest.TestCase):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: image, _apply_uv_tiling=lambda *args, **kwargs: None)
         record = SimpleNamespace(shader_family="LayerBlend_V2", layer_manifest=[SimpleNamespace(name="BaseLayer4")],
             texture_slots=[SimpleNamespace(role="blend_mask", export_path="mask")], public_params={})
-        surface = SimpleNamespace(id_data=image.id_data,
-            inputs={key: SimpleNamespace(default_value=None) for key in ("Base Color", "Specular Tint", "Metallic")})
-        with patch.object(module, "_blend_layers", return_value=((.1, .2, .3), (.4, .5, .6), .7)):
+        surface = self._surface(image.id_data)
+        with patch.object(module, "_blend_layers", return_value=((.1, .2, .3), (.4, .5, .6))):
             self.assertTrue(module.apply_layer_blend_color(importer, nodes, record, None, None, surface))
-        self.assertEqual(surface.inputs["Metallic"].default_value, .7)
         self.assertEqual(surface.inputs["Base Color"].default_value, (.1, .2, .3, 1.0))
+        self.assertEqual(surface.inputs["F0"].default_value, (.4, .5, .6, 1.0))
+        self.assertEqual(surface.inputs["Metallic"].default_value, 0.0)
+        self.assertEqual(surface.inputs["Use F0"].default_value, 1.0)
+
+    def test_a_linked_metallic_is_unlinked(self):
+        # builders links its metallic guess before the colours; the engine model has no metallic, so it goes.
+        removed = []
+        old_link = object()
+        tree = SimpleNamespace(links=SimpleNamespace(remove=removed.append, new=lambda *a: None))
+        surface = self._surface(tree)
+        surface.inputs["Metallic"].links = [old_link]
+        module._set_input(surface, "Metallic", 0.0)
+        self.assertEqual(removed, [old_link])
+        self.assertEqual(surface.inputs["Metallic"].default_value, 0.0)
 
     def test_single_layer_without_blend_map_takes_the_layer_rules(self):
         # The Arlington's chrome (one metal layer on the palette, no %BLEND_MAP) shades BaseLayer1 alone.
@@ -57,12 +73,12 @@ class LayerBlendColorTests(unittest.TestCase):
         wear = SimpleNamespace(name="WearLayer1")
         record = SimpleNamespace(shader_family="LayerBlend_V2", layer_manifest=[base, wear],
             texture_slots=[], public_params={})
-        surface = SimpleNamespace(inputs={key: SimpleNamespace(default_value=None) for key in ("Base Color", "Specular Tint", "Metallic")})
-        values = {id(base): ((.45, .45, .45), (1.0, 1.0, 1.0), 1.0), id(wear): ((.2, .2, .2), (.5, .5, .5), 0.0)}
-        with patch.object(module, "_layer_color", side_effect=lambda importer, nodes, layer, palette, row, hal_shift=None: values[id(layer)]),                 patch.object(module, "_color_mix", side_effect=lambda nodes, f, a, b, **kw: tuple(x * (1 - f) + y * f for x, y in zip(a, b))),                 patch.object(module, "_float_mix", side_effect=lambda nodes, f, a, b: a * (1 - f) + b * f):
+        surface = self._surface()
+        values = {id(base): ((.02, .02, .02), (.9, .9, .9)), id(wear): ((.2, .2, .2), (.5, .5, .5))}
+        with patch.object(module, "_layer_color", side_effect=lambda importer, nodes, layer, palette, row, hal_shift=None: values[id(layer)]):
             self.assertTrue(module.apply_layer_blend_color(None, None, record, None, 0.0, surface))
-        self.assertEqual(surface.inputs["Base Color"].default_value, (.45, .45, .45, 1.0))
-        self.assertEqual(surface.inputs["Metallic"].default_value, 1.0)
+        self.assertEqual(surface.inputs["Base Color"].default_value, (.02, .02, .02, 1.0))
+        self.assertEqual(surface.inputs["F0"].default_value, (.9, .9, .9, 1.0))
         record.layer_manifest = [SimpleNamespace(name="BaseLayer1"), SimpleNamespace(name="BaseLayer2")]
         self.assertFalse(module.apply_layer_blend_color(None, None, record, None, None, surface))
 
@@ -72,21 +88,18 @@ class LayerBlendColorTests(unittest.TestCase):
             tint_color=None, palette_channel=None, diffuse_export_path=None) for v in (.2, .3, .4)]
         for mask, expected in (((0, 1, 0), .2), ((0, 0, 1), .3), ((0, 0, 0), .4), ((1, 0, 0), .4)):
             with self.subTest(mask=mask):
-                color, _, _ = module._blend_layers(importer, None, layers, mask, None, 0)
-                self.assertEqual(color, (expected,) * 3)
+                albedo, _ = module._blend_layers(importer, None, layers, mask, None, 0)
+                self.assertEqual(albedo, (expected,) * 3)
 
     def setUp(self):
         def color_mix(nodes, factor, first, second, *, multiply=False):
             return tuple(a * b if multiply else a * (1 - factor) + b * factor for a, b in zip(first, second))
         self.mix_patch = patch.object(module, "_color_mix", color_mix)
-        self.float_patch = patch.object(module, "_float_mix", lambda nodes, f, a, b: a * (1 - f) + b * f)
         self.mix_patch.start()
-        self.float_patch.start()
         self.addCleanup(self.mix_patch.stop)
-        self.addCleanup(self.float_patch.stop)
 
-    def test_hal_shifts_albedo_and_reflectance_before_the_metallic_mix(self):
-        # Layer_ApplyLayerEffects shifts each layer's Albedo and Reflectance; the add-on then mixes by metallic.
+    def test_hal_shifts_albedo_and_reflectance(self):
+        # Layer_ApplyLayerEffects shifts each layer's Albedo and Reflectance; nothing mixes them afterwards.
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
         shifted = []
 
@@ -94,21 +107,18 @@ class LayerBlendColorTests(unittest.TestCase):
             shifted.append(tuple(color))
             return tuple(v * 0.5 for v in color)
 
-        layer = SimpleNamespace(layer_snapshot={"diffuse": [.8] * 3, "specular": [.6] * 3, "metallic": 0.25},
+        layer = SimpleNamespace(layer_snapshot={"diffuse": [.8] * 3, "specular": [.6] * 3},
             tint_color=None, palette_channel=None, diffuse_export_path=None)
-        color, specular_tint, _ = module._layer_color(importer, None, layer, None, 0, hal_shift)
+        albedo, f0 = module._layer_color(importer, None, layer, None, 0, hal_shift)
         self.assertEqual(shifted, [(.8, .8, .8), (.6, .6, .6)])
-        for got in color:
-            self.assertAlmostEqual(got, .4 * .75 + .3 * .25)
-        for got in specular_tint:
-            self.assertAlmostEqual(got, .3 / module.PRINCIPLED_DIELECTRIC_F0 * .75 + .25)
+        self.assertEqual(albedo, (.4, .4, .4))
+        self.assertEqual(f0, (.3, .3, .3))
 
     def test_without_hal_the_layer_is_unchanged(self):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
-        layer = SimpleNamespace(layer_snapshot={"diffuse": [.8] * 3, "specular": [.6] * 3, "metallic": 0.0},
+        layer = SimpleNamespace(layer_snapshot={"diffuse": [.8] * 3, "specular": [.6] * 3},
             tint_color=None, palette_channel=None, diffuse_export_path=None)
-        color, _, _ = module._layer_color(importer, None, layer, None, 0)
-        self.assertEqual(color, (.8, .8, .8))
+        self.assertEqual(module._layer_color(importer, None, layer, None, 0), ((.8, .8, .8), (.6, .6, .6)))
 
     def test_palette_multiplies_authored_tint_only_on_routed_layer(self):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None,
@@ -117,77 +127,77 @@ class LayerBlendColorTests(unittest.TestCase):
         palette = {"primary": (.04, .05, .053), "secondary": (.112, .112, .107)}
         layer = SimpleNamespace(layer_snapshot={"diffuse": [1, 1, 1], "specular": [.04] * 3},
             tint_color=(.533, .533, .533), palette_channel=SimpleNamespace(name="secondary"), diffuse_export_path=None)
-        color, _, _ = module._layer_color(importer, None, layer, palette, 0)
-        self.assertEqual(color, tuple(.533 * v for v in palette["secondary"]))
+        albedo, _ = module._layer_color(importer, None, layer, palette, 0)
+        self.assertEqual(albedo, tuple(.533 * v for v in palette["secondary"]))
         layer.palette_channel = None
-        color, _, _ = module._layer_color(importer, None, layer, palette, 0)
-        self.assertEqual(color, (.533, .533, .533))
+        albedo, _ = module._layer_color(importer, None, layer, palette, 0)
+        self.assertEqual(albedo, (.533, .533, .533))
 
     def test_palette_specular_replaces_layer_specular_only_when_tint_mode_tints_specular(self):
         # paletteLib ApplyPaletteParams: tintSpecular swaps the layer specular for the palette's.
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None,
             _palette_color_socket=lambda nodes, palette, channel, **kwargs: (.1, .2, .3),
             _palette_specular_socket=lambda nodes, palette, channel, **kwargs: (.6, .4, .2))
-        layer = SimpleNamespace(layer_snapshot={"diffuse": [1, 1, 1], "specular": [.5] * 3, "metallic": 1.0},
+        layer = SimpleNamespace(layer_snapshot={"diffuse": [1, 1, 1], "specular": [.5] * 3},
             resolved_material={"authored_public_params": [{"name": "TintMode", "value": "2"}]},
             tint_color=None, palette_channel=SimpleNamespace(name="primary"), diffuse_export_path=None)
-        color, _, _ = module._layer_color(importer, None, layer, {}, 0)
-        self.assertEqual(color, (.6, .4, .2))
+        self.assertEqual(module._layer_color(importer, None, layer, {}, 0)[1], (.6, .4, .2))
         layer.resolved_material = {"authored_public_params": [{"name": "TintMode", "value": "1"}]}
-        color, _, _ = module._layer_color(importer, None, layer, {}, 0)
-        self.assertEqual(color, (.5, .5, .5))
+        self.assertEqual(module._layer_color(importer, None, layer, {}, 0)[1], (.5, .5, .5))
         # Layer shader enum TintMode: Diffuse and Specular = 0, Diffuse only = 1, Specular only = 2.
         layer.resolved_material = {"authored_public_params": [{"name": "TintMode", "value": "0"}]}
-        color, _, _ = module._layer_color(importer, None, layer, {}, 0)
-        self.assertEqual(color, (.6, .4, .2))
+        self.assertEqual(module._layer_color(importer, None, layer, {}, 0)[1], (.6, .4, .2))
 
-    def test_each_blend_channel_preserves_its_layer_color_and_reflection(self):
+    def test_each_blend_channel_preserves_its_layer_albedo_and_f0(self):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
         layers = [SimpleNamespace(layer_snapshot={"diffuse": [v] * 3, "specular": [v / 2] * 3},
             tint_color=None, palette_channel=None, diffuse_export_path=None) for v in (.1, .2, .3, .4)]
         for mask, expected in (((1, 0, 0), .1), ((0, 1, 0), .2), ((0, 0, 1), .3), ((0, 0, 0), .4)):
             with self.subTest(mask=mask):
-                color, specular, metallic = module._blend_layers(importer, None, layers, mask, None, 0)
-                self.assertEqual(color, (expected,) * 3)
-                self.assertAlmostEqual(specular[0] * module.PRINCIPLED_DIELECTRIC_F0, expected / 2)
-                self.assertEqual(metallic, 0)
+                albedo, f0 = module._blend_layers(importer, None, layers, mask, None, 0)
+                self.assertEqual(albedo, (expected,) * 3)
+                self.assertEqual(f0, (expected / 2,) * 3)
 
-    def test_metal_base_color_uses_reflectance_not_black_diffuse(self):
+    def test_blend_matches_the_engine_stacked_weights(self):
+        # GetLayerAlpha + LayerAttribs_MultiplyAdd: w_i = blend_i * (1 - sum of the weights above), w_4 = the rest.
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
-        layer = SimpleNamespace(layer_snapshot={"diffuse": [0] * 3, "specular": [.8, .5, .2], "metallic": 1},
-            tint_color=None, palette_channel=None, diffuse_export_path=None)
-        self.assertEqual(module._layer_color(importer, None, layer, None, 0), ((.8, .5, .2), (1, 1, 1), 1))
+        albedos, f0s = (.1, .5, .2, .9), (.04, .8, .3, .6)
+        layers = [SimpleNamespace(layer_snapshot={"diffuse": [a] * 3, "specular": [f] * 3},
+            tint_color=None, palette_channel=None, diffuse_export_path=None) for a, f in zip(albedos, f0s)]
+        mask = (.3, .6, .25)
+        weights, left = [], 1.0
+        for channel in (*mask, 1.0):
+            weights.append(channel * left)
+            left -= weights[-1]
+        albedo, f0 = module._blend_layers(importer, None, layers, mask, None, 0)
+        self.assertAlmostEqual(albedo[0], sum(w * a for w, a in zip(weights, albedos)))
+        self.assertAlmostEqual(f0[0], sum(w * f for w, f in zip(weights, f0s)))
 
-    def test_metal_reflectance_does_not_take_the_layer_tint(self):
+    def test_metal_keeps_its_dark_albedo_and_colored_f0(self):
+        # A metal is dark Albedo + bright, coloured Reflectance; nothing moves the F0 into the base colour.
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
+        layer = SimpleNamespace(layer_snapshot={"diffuse": [0] * 3, "specular": [.8, .5, .2]},
+            tint_color=None, palette_channel=None, diffuse_export_path=None)
+        self.assertEqual(module._layer_color(importer, None, layer, None, 0), ((0, 0, 0), (.8, .5, .2)))
+
+    def test_layer_tint_scales_albedo_not_reflectance(self):
         # R11 multiplied a tinted metal's reflectance by its layer tint; Sub judged every render worse with it.
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
-        layer = SimpleNamespace(layer_snapshot={"diffuse": [0] * 3, "specular": [.8, .5, .2], "metallic": 1},
+        layer = SimpleNamespace(layer_snapshot={"diffuse": [.5] * 3, "specular": [.8, .5, .2]},
             tint_color=(.5, .25, 1.0), palette_channel=None, diffuse_export_path=None,
             resolved_material={"authored_public_params": [{"name": "TintMode", "value": "2"}]})
-        self.assertEqual(module._layer_color(importer, None, layer, None, 0), ((.8, .5, .2), (1, 1, 1), 1))
+        self.assertEqual(module._layer_color(importer, None, layer, None, 0), ((.25, .125, .5), (.8, .5, .2)))
 
     def test_bronze_keeps_colored_reflections_without_name_heuristics(self):
         layer = SimpleNamespace(layer_snapshot={"diffuse": [.147] * 3, "specular": [.2705, .1912, .0931], "metallic": 0})
-        diffuse, specular, metallic = module.layer_finish_values(layer)
-        self.assertEqual(diffuse, (.147, .147, .147))
-        self.assertEqual(specular, (.2705, .1912, .0931))
-        self.assertEqual(metallic, 0)
+        self.assertEqual(module.layer_finish_values(layer), ((.147, .147, .147), (.2705, .1912, .0931)))
 
-    def test_white_specular_is_preserved_for_authored_metal(self):
+    def test_white_specular_is_preserved(self):
         layer = SimpleNamespace(layer_snapshot={"diffuse": [0] * 3, "specular": [1] * 3, "metallic": 1})
-        self.assertEqual(module.layer_finish_values(layer), ((0, 0, 0), (1, 1, 1), 1))
-
-    def test_default_specular_tint_preserves_default_f0(self):
-        self.assertAlmostEqual(module.PRINCIPLED_DIELECTRIC_F0, .04)
-        for value in (.2705, .1912, .0931):
-            self.assertAlmostEqual((value / module.PRINCIPLED_DIELECTRIC_F0) * .04, value)
+        self.assertEqual(module.layer_finish_values(layer), ((0, 0, 0), (1, 1, 1)))
 
     def test_missing_snapshot_uses_neutral_surface_defaults(self):
-        layer = SimpleNamespace(layer_snapshot={})
-        diffuse, specular, metallic = module.layer_finish_values(layer)
-        self.assertEqual(diffuse, (1, 1, 1))
-        self.assertEqual(specular, (.04, .04, .04))
-        self.assertEqual(metallic, 0)
+        self.assertEqual(module.layer_finish_values(SimpleNamespace(layer_snapshot={})), ((1, 1, 1), (.04, .04, .04)))
 
 
 if __name__ == "__main__":

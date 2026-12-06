@@ -1,15 +1,22 @@
+"""LayerBlend_V2 layer colours, as the engine builds them.
+
+Each layer carries its own Albedo and Reflectance (F0) (layerLib ``LayerAttribs``): ``UnpackLayer`` and
+paletteLib ``LayerAttribs_ApplyTintsAndPalette`` fill them, ``BlendLayers_BranchGradWear`` sums the
+layers by their stacked blend weights, and the lighting takes both colours as they are. There is no
+metallic term: a metal is a layer with a dark Albedo and a bright, coloured Reflectance. The surface
+gets Base Color = Albedo, Metallic 0 and the F0 colour, which the Runtime Principled group turns into
+IOR, Specular Tint and level (``engine_f0``).
+"""
+
 from __future__ import annotations
 
 
-PRINCIPLED_DIELECTRIC_F0 = ((1.5 - 1.0) / (1.5 + 1.0)) ** 2
-
-
 def layer_finish_values(layer):
+    """(diffuse, specular): the layer's authored Diffuse and Specular (DiffRGB / SpecRGB)."""
     snapshot = layer.layer_snapshot
     diffuse = tuple(float(v) for v in snapshot.get("diffuse", (1.0, 1.0, 1.0)))
     specular = tuple(float(v) for v in snapshot.get("specular", (.04, .04, .04)))
-    metallic = max(0.0, min(1.0, float(snapshot.get("metallic", 0.0))))
-    return diffuse, specular, metallic
+    return diffuse, specular
 
 
 def layer_tint_mode(layer):
@@ -35,17 +42,17 @@ def _color_mix(nodes, factor, first, second, *, multiply=False):
     return node.outputs[0]
 
 
-def _float_mix(nodes, factor, first, second):
-    node = nodes.new("ShaderNodeMix")
-    node.data_type = "FLOAT"
-    node.label = "StarBreaker LayerBlend Metallic"
-    for socket, value in zip((node.inputs[0], node.inputs[2], node.inputs[3]), (factor, first, second)):
-        _connect(node, socket, value)
-    return node.outputs[0]
+def _set_input(surface, name, value):
+    """Drive one surface input with ``value``, dropping whatever was linked to it before."""
+    target = surface.inputs[name]
+    for link in list(getattr(target, "links", None) or ()):
+        surface.id_data.links.remove(link)
+    _connect(surface, target, value)
 
 
 def _layer_color(importer, nodes, layer, palette, row, hal_shift=None):
-    diffuse, specular, metallic = layer_finish_values(layer)
+    """(Albedo, Reflectance) of one layer: ``UnpackLayer`` after ``LayerAttribs_ApplyTintsAndPalette``."""
+    diffuse, specular = layer_finish_values(layer)
     tint = layer.tint_color if layer.tint_color is not None else (1.0, 1.0, 1.0)
     color = _color_mix(nodes, 1.0, diffuse, tint, multiply=True)
     palette_specular = None
@@ -66,25 +73,24 @@ def _layer_color(importer, nodes, layer, palette, row, hal_shift=None):
         # Layer_ApplyLayerEffects: the HAL hue / luminance shift on Albedo and Reflectance, per layer.
         color = hal_shift(color)
         reflectance = hal_shift(reflectance)
-    color = _color_mix(nodes, metallic, color, reflectance)
-    if isinstance(reflectance, tuple):
-        specular_tint = tuple(value / PRINCIPLED_DIELECTRIC_F0 for value in reflectance)
-    else:
-        specular_tint = _color_mix(nodes, 1.0, reflectance, (1 / PRINCIPLED_DIELECTRIC_F0,) * 3, multiply=True)
-    specular_tint = _color_mix(nodes, metallic, specular_tint, (1.0, 1.0, 1.0))
-    return color, specular_tint, metallic
+    return color, reflectance
 
 
 def _blend_layers(importer, nodes, layers, channels, palette, row, hal_shift=None):
+    """(Albedo, Reflectance) of the four-layer stack.
+
+    ``GetLayerAlpha`` gives layer i the weight blendMap[i] x (1 - the weights above it), layer 4 the
+    rest, and ``LayerAttribs_MultiplyAdd`` sums Albedo and Reflectance by those weights: the same as
+    lerping from layer 4 up to layer 1 by each layer's blend channel.
+    """
     values = [_layer_color(importer, nodes, layer, palette, row - i * 220, hal_shift) if layer is not None else None for i, layer in enumerate(layers)]
-    color, specular, metallic = values[3]
+    albedo, reflectance = values[3]
     for index in (2, 1, 0):
         if values[index] is None:
             continue
-        color = _color_mix(nodes, channels[index], color, values[index][0])
-        specular = _color_mix(nodes, channels[index], specular, values[index][1])
-        metallic = _float_mix(nodes, channels[index], metallic, values[index][2])
-    return color, specular, metallic
+        albedo = _color_mix(nodes, channels[index], albedo, values[index][0])
+        reflectance = _color_mix(nodes, channels[index], reflectance, values[index][1])
+    return albedo, reflectance
 
 
 def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_factor, principled, hal_shift=None):
@@ -95,7 +101,7 @@ def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_factor, 
     wear_layers = [indexed.get(f"WearLayer{i}") for i in range(1, 5)]
     if base_layers[0] is not None and all(layer is None for layer in base_layers[1:]):
         # One layer and no blend map: the engine shades BaseLayer1 alone, by the same rules.
-        color, specular, metallic = _layer_color(importer, nodes, base_layers[0], palette, -2200, hal_shift)
+        albedo, reflectance = _layer_color(importer, nodes, base_layers[0], palette, -2200, hal_shift)
         wear = None
         if wear_factor is not None and wear_layers[0] is not None:
             wear = _layer_color(importer, nodes, wear_layers[0], palette, -3200, hal_shift)
@@ -113,15 +119,14 @@ def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_factor, 
         separate.id_data.links.new(image.outputs[0], separate.inputs[0])
         importer._apply_uv_tiling(nodes, separate.id_data.links, image,
             float(submaterial.public_params.get("BlendMapTiling", 1.0)), x=-2000, y=-500)
-        color, specular, metallic = _blend_layers(importer, nodes, base_layers, separate.outputs, palette, -2200, hal_shift)
+        albedo, reflectance = _blend_layers(importer, nodes, base_layers, separate.outputs, palette, -2200, hal_shift)
         wear = None
         if wear_factor is not None and wear_layers[3] is not None:
             wear = _blend_layers(importer, nodes, wear_layers, separate.outputs, palette, -3200, hal_shift)
     if wear is not None:
-        wear_color, wear_specular, wear_metallic = wear
-        color = _color_mix(nodes, wear_factor, color, wear_color)
-        specular = _color_mix(nodes, wear_factor, specular, wear_specular)
-        metallic = _float_mix(nodes, wear_factor, metallic, wear_metallic)
-    for name, socket in (("Base Color", color), ("Specular Tint", specular), ("Metallic", metallic)):
-        _connect(principled, principled.inputs[name], socket)
+        wear_albedo, wear_reflectance = wear
+        albedo = _color_mix(nodes, wear_factor, albedo, wear_albedo)
+        reflectance = _color_mix(nodes, wear_factor, reflectance, wear_reflectance)
+    for name, value in (("Base Color", albedo), ("Metallic", 0.0), ("F0", reflectance), ("Use F0", 1.0)):
+        _set_input(principled, name, value)
     return True

@@ -143,6 +143,17 @@ class LayerBlendAOTests(unittest.TestCase):
         self.assertTrue(module.apply_layer_blend_ao(Importer((0.0, 0.5, 0.0)), nodes, material([]), principled))
         self.assertAlmostEqual(principled.inputs["Base Color"].value()[0], 0.5 * 0.5, places=5)
 
+    def test_engine_f0_surface_scales_f0_not_specular_tint(self):
+        # Under the engine F0 model (Use F0 = 1) Reflectance is the F0 input; Specular Tint is unused.
+        tree = Tree((0.0, 0.0, 0.0, 1.0))
+        nodes, principled = Nodes(tree), surface(tree)
+        principled.inputs["F0"] = Socket(None, 0, (0.9, 0.6, 0.3, 1.0))
+        principled.inputs["Use F0"] = Socket(None, 0, 1.0)
+        self.assertTrue(module.apply_layer_blend_ao(Importer((0.0, 0.5, 0.0)), nodes, material([]), principled))
+        for got, want in zip(principled.inputs["F0"].value()[:3], (0.45, 0.3, 0.15)):
+            self.assertAlmostEqual(got, want, places=5)
+        self.assertFalse(principled.inputs["Specular Tint"].is_linked)
+
     def test_nothing_to_apply_leaves_the_surface_alone(self):
         tree = Tree((0.0, 0.0, 0.0, 1.0))
         nodes, principled = Nodes(tree), surface(tree)
