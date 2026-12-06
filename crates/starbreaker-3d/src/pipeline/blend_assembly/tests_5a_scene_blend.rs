@@ -2682,3 +2682,54 @@ fn test_create_scene_blend_output_not_compressed() {
         "Output should NOT be gzip compressed (Phase 2 handles compression)"
     );
 }
+
+#[test]
+fn scene_instance_properties_name_the_scene_entity_not_the_object() {
+    // A finish's parts (paints.json extra_parts) are named by scene entity; four collector
+    // shells share one mesh object name, so only the entity name tells them apart.
+    let instance = LinkedMeshInstance {
+        scene_instance_id: 2,
+        entity_name: "Collector02:erfl_fps_volt_parallax_collector_01_geo_a".to_string(),
+        parent_entity_name: Some("EntityClassDefinition.volt_rifle_energy_01_camo01".to_string()),
+        parent_empty_name: None,
+        parent_empty_parent_entity_name: None,
+        parent_empty_parent_node_name: None,
+        parent_empty_loc: [0.0, 0.0, 0.0],
+        parent_empty_quat: [1.0, 0.0, 0.0, 0.0],
+        parent_empty_scale: [1.0, 1.0, 1.0],
+        is_interior: false,
+        source_object_name: "erfl_fps_volt_parallax_collector_01_geo_a_mesh".to_string(),
+        name: "erfl_fps_volt_parallax_collector_01_geo_a_mesh_001".to_string(),
+        mesh_name: "erfl_fps_volt_parallax_collector_01_geo_a_mesh".to_string(),
+        material_names: Vec::new(),
+        material_sidecar: None,
+        palette_id: None,
+        ui_bindings: Vec::new(),
+        source_nodes: Vec::new(),
+        source_ancestors: Vec::new(),
+        source_loc: [0.0, 0.0, 0.0],
+        source_quat: [1.0, 0.0, 0.0, 0.0],
+        source_scale: [1.0, 1.0, 1.0],
+        source_parent_name: None,
+        parent_node_name: None,
+        blend_path: "//../../Data/Objects/collector_01_geo_a_LOD0.blend".to_string(),
+        mesh_asset: "Data/Objects/collector_01_geo_a_LOD0.blend".to_string(),
+        position: [0.0, 0.0, 0.0],
+        rotation: [1.0, 0.0, 0.0, 0.0],
+        scale: [1.0, 1.0, 1.0],
+        hidden: false,
+    };
+    let props = scene_instance_properties("volt rifle energy 01 camo01", &instance);
+    let prop = |key: &str| props.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone());
+
+    assert_eq!(
+        prop("starbreaker_entity_name"),
+        Some(IdPropValue::String("Collector02:erfl_fps_volt_parallax_collector_01_geo_a".to_string()))
+    );
+    let Some(IdPropValue::String(instance_json)) = prop("starbreaker_instance_json") else {
+        panic!("scene instance should carry its instance json");
+    };
+    let record: serde_json::Value = serde_json::from_str(&instance_json).unwrap();
+    assert_eq!(record["entity_name"], "Collector02:erfl_fps_volt_parallax_collector_01_geo_a");
+    assert_eq!(record["source_object_name"], "erfl_fps_volt_parallax_collector_01_geo_a_mesh");
+}

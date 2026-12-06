@@ -196,7 +196,7 @@ fn entity_root_properties(package_name: &str, entity_name: &str) -> Vec<(String,
 
 fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance) -> Vec<(String, IdPropValue)> {
     let instance_json = serde_json::json!({
-        "entity_name": instance.name,
+        "entity_name": instance.entity_name,
         "mesh_asset": instance.mesh_asset,
         "material_sidecar": instance.material_sidecar,
         "palette_id": instance.palette_id,
@@ -210,7 +210,7 @@ fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance) -
         ("starbreaker_scene_path".to_string(), IdPropValue::String(package_scene_path(entity_name))),
         ("starbreaker_export_root".to_string(), IdPropValue::String(String::new())),
         ("starbreaker_package_name".to_string(), IdPropValue::String(entity_name.to_string())),
-        ("starbreaker_entity_name".to_string(), IdPropValue::String(instance.name.clone())),
+        ("starbreaker_entity_name".to_string(), IdPropValue::String(instance.entity_name.clone())),
         ("starbreaker_mesh_asset".to_string(), IdPropValue::String(instance.mesh_asset.clone())),
         ("starbreaker_instance_json".to_string(), IdPropValue::String(instance_json)),
         (
