@@ -33,7 +33,7 @@ from .layer_blend_clearcoat import apply_layer_blend_clearcoat
 from .layer_blend_glow import apply_layer_blend_glow
 from .linked_glow import link_instance_glow, takes_linked_glow
 from .layer_blend_decals import apply_layer_blend_decals
-from .layer_blend_wear import layer_wear_alphas, stacked_wear
+from .layer_blend_wear import WEAR_LABEL, layer_wear_alphas, stacked_wear
 from .layer_blend_cloth import _blend_channels as layer_blend_channels
 
 try:
@@ -2612,7 +2612,7 @@ class BuildersMixin:
         decal_wear = None
         if wear_alphas is not None:
             tokens = {token.upper() for token in submaterial.decoded_feature_flags.tokens}
-            channels = layer_blend_channels(self, nodes, submaterial) if "BLEND_MAP" in tokens else None
+            channels = layer_blend_channels(self, nodes, submaterial, WEAR_LABEL) if "BLEND_MAP" in tokens else None
             decal_wear = stacked_wear(nodes, wear_alphas, channels)
         apply_layer_blend_decals(self, nodes, submaterial, decal_wear, principled_group)
         apply_layer_blend_glow(self, nodes, submaterial, palette, principled_group,
