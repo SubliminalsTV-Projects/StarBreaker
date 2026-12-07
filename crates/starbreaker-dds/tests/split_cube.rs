@@ -1,6 +1,7 @@
-//! Split cubemaps: the sibling files hold one mip each, all faces; the base
-//! file holds the remaining mips face after face (face 0's tail mips, then
-//! face 1's, ...). `DdsFile` keeps every cube mip as its six faces in order.
+//! Cubemaps. A standard DDS cube holds each face's whole mip chain in turn. A
+//! split one's sibling files hold one mip each, all faces, and its base file
+//! holds the remaining mips face after face. `DdsFile` keeps every cube mip as
+//! its six faces in order, and writes cubes back out in the standard layout.
 
 use std::collections::HashMap;
 
@@ -81,6 +82,44 @@ fn a_cube_with_no_siblings_is_read_face_after_face() {
         let expected: Vec<u8> = (0..6).flat_map(|face| block(face, mip, size)).collect();
         assert_eq!(dds.mip_data[mip], expected, "mip {mip}");
     }
+}
+
+/// A standard DDS cube: each face's whole mip chain in turn.
+fn standard_cube(size: u32, sizes: &[usize]) -> Vec<u8> {
+    let mut out = cube_header(size, sizes.len() as u32);
+    for face in 0..6 {
+        for (mip, &len) in sizes.iter().enumerate() {
+            out.extend(block(face, mip, len));
+        }
+    }
+    out
+}
+
+#[test]
+fn a_standard_cube_is_read_face_after_face() {
+    let sizes = [256usize, 64, 16];
+    let dds = DdsFile::from_bytes(&standard_cube(16, &sizes)).unwrap();
+    assert_eq!(dds.mip_data.len(), 3);
+    for (mip, &size) in sizes.iter().enumerate() {
+        let expected: Vec<u8> = (0..6).flat_map(|face| block(face, mip, size)).collect();
+        assert_eq!(dds.mip_data[mip], expected, "mip {mip}");
+    }
+}
+
+#[test]
+fn a_cube_round_trips_as_a_standard_dds() {
+    let file = standard_cube(16, &[256, 64, 16]);
+    assert_eq!(DdsFile::from_bytes(&file).unwrap().to_dds(), file);
+
+    // A split cube writes out as the same standard file.
+    let mut base = cube_header(16, 3);
+    for face in 0..6 {
+        base.extend(block(face, 1, 64));
+        base.extend(block(face, 2, 16));
+    }
+    let sibling: Vec<u8> = (0..6).flat_map(|face| block(face, 0, 256)).collect();
+    let reader = MemSiblings(HashMap::from([(".1".to_string(), sibling)]));
+    assert_eq!(DdsFile::from_split(&base, &reader).unwrap().to_dds(), file);
 }
 
 /// The Idris hangar look-dev probe: 256x256 BC6H, 7 mips; .4 .. .1 hold mips 0-3,

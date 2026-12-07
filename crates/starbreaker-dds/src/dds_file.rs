@@ -120,15 +120,9 @@ impl DdsFile {
                 offset += size;
             }
         } else {
-            // Cubemap: store per-mip with all faces concatenated.
-            for &size in &mip_sizes {
-                let total = size * faces;
-                if offset + total > remaining.len() {
-                    break;
-                }
-                mip_data.push(remaining[offset..offset + total].to_vec());
-                offset += total;
-            }
+            // Cubemap: the file holds each face's whole mip chain in turn;
+            // store per-mip with all faces concatenated.
+            mip_data = regroup_face_major(remaining, &mip_sizes, faces);
         }
 
         Ok(Self {
@@ -238,16 +232,7 @@ impl DdsFile {
             let tail_sizes: Vec<usize> = mip_sizes.iter().skip(num_sibling_mips).copied().collect();
             let face_tail_size: usize = tail_sizes.iter().sum();
             if face_tail_size * faces <= small_mip_bytes.len() {
-                let mut mip_offset = 0;
-                for &size in &tail_sizes {
-                    let mut mip = Vec::with_capacity(size * faces);
-                    for face in 0..faces {
-                        let start = face * face_tail_size + mip_offset;
-                        mip.extend_from_slice(&small_mip_bytes[start..start + size]);
-                    }
-                    mip_data.push(mip);
-                    mip_offset += size;
-                }
+                mip_data.extend(regroup_face_major(small_mip_bytes, &tail_sizes, faces));
             } else {
                 let mut offset = 0;
                 for &per_face_size in &tail_sizes {
@@ -349,8 +334,19 @@ impl DdsFile {
             out.extend_from_slice(zerocopy::IntoBytes::as_bytes(dx10));
         }
 
-        for mip in &self.mip_data {
-            out.extend_from_slice(mip);
+        let faces = face_count(&self.header, self.dxt10_header.as_ref());
+        if faces > 1 {
+            // A standard DDS cube: each face's whole mip chain in turn.
+            for face in 0..faces {
+                for mip in &self.mip_data {
+                    let size = mip.len() / faces;
+                    out.extend_from_slice(&mip[face * size..(face + 1) * size]);
+                }
+            }
+        } else {
+            for mip in &self.mip_data {
+                out.extend_from_slice(mip);
+            }
         }
 
         out
@@ -590,6 +586,28 @@ fn compute_mip_size(
     let bpp = { pf.rgb_bit_count } as usize;
     let byte_pp = if bpp > 0 { bpp / 8 } else { 4 }; // default to 32-bit
     (w as usize) * (h as usize) * byte_pp
+}
+
+/// A cube's mips from bytes that hold each face's whole chain of `sizes` in turn,
+/// regrouped per mip with all faces concatenated. Stops at the first mip that
+/// some face does not hold in full.
+fn regroup_face_major(bytes: &[u8], sizes: &[usize], faces: usize) -> Vec<Vec<u8>> {
+    let chain: usize = sizes.iter().sum();
+    let mut mips = Vec::with_capacity(sizes.len());
+    let mut mip_offset = 0;
+    for &size in sizes {
+        if (faces - 1) * chain + mip_offset + size > bytes.len() {
+            break;
+        }
+        let mut mip = Vec::with_capacity(size * faces);
+        for face in 0..faces {
+            let start = face * chain + mip_offset;
+            mip.extend_from_slice(&bytes[start..start + size]);
+        }
+        mips.push(mip);
+        mip_offset += size;
+    }
+    mips
 }
 
 /// Determine number of faces (1 for regular textures, 6 for cubemaps).
