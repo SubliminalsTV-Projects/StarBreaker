@@ -46,11 +46,29 @@ def _layer_smoothness(importer, nodes, layer, row):
         else:
             squared = _math(nodes, "MULTIPLY", image.outputs[0], image.outputs[0])
             smoothness = _math(nodes, "SUBTRACT", 1.0, squared, clamp=True)
+    return _math(nodes, "MULTIPLY", smoothness, layer_gloss_factor(layer), clamp=True)
+
+
+def layer_gloss_factor(layer) -> float:
+    """A layer's ``layerGloss`` (``Gloss_SSS_Falloff.x``): GlossMult x Shininess / 255.
+
+    The shader multiplies smoothness by it (KNOWN). That the CPU fills it from the layer's GlossMult and
+    Shininess is INFERRED. HardSurface (``LayerAttribs_ApplyTintsAndPalette``) and LayerBlend_V2 both use it.
+    """
+    if layer is None:
+        return 1.0
     gloss = layer.gloss_mult if layer.gloss_mult is not None else 1.0
-    shininess = layer.layer_snapshot.get("shininess")
+    shininess = (layer.layer_snapshot or {}).get("shininess")
     if shininess is not None:
         gloss *= max(0.0, min(1.0, float(shininess) / 255.0))
-    return _math(nodes, "MULTIPLY", smoothness, gloss, clamp=True)
+    return gloss
+
+
+def scale_palette_gloss(nodes, palette_gloss_socket, palette_gloss_default, layer_gloss):
+    """``ApplyPaletteParams``: ``Smoothness *= layerGloss * paletteGloss``. Returns (socket, default)."""
+    if palette_gloss_socket is not None and layer_gloss != 1.0:
+        palette_gloss_socket = _math(nodes, "MULTIPLY", palette_gloss_socket, layer_gloss)
+    return palette_gloss_socket, palette_gloss_default * layer_gloss
 
 
 def _tokens(submaterial):

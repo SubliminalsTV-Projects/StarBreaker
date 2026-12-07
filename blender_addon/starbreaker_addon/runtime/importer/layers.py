@@ -45,6 +45,7 @@ from ..record_utils import (
     _submaterial_texture_reference,
 )
 from .layer_blend_color import layer_tint_targets
+from .layer_blend_gloss import layer_gloss_factor, scale_palette_gloss
 from .layer_blend_wear import layer_wear_alpha
 from .types import LayerSurfaceSockets, SocketRef, StencilOverlaySockets
 
@@ -226,6 +227,7 @@ class LayersMixin:
             palette_channel_name=layer_channel_name,
             palette_finish_channel_name=layer_channel_name,
             palette_glossiness=palette_finish_glossiness_factor(palette, layer_channel_name),
+            layer_gloss=layer_gloss_factor(layer),
             specular_value=specular_value,
             palette_specular_value=(
                 _mean_triplet(palette_finish_specular(palette, layer_channel_name)) or 0.0
@@ -260,6 +262,7 @@ class LayersMixin:
         palette_finish_channel_name: str | None,
         palette_glossiness: float | None,
         specular_value: float,
+        layer_gloss: float = 1.0,
         palette_specular_value: float,
         metallic_value: float,
         specular_color: tuple[float, float, float] | None,
@@ -350,6 +353,10 @@ class LayersMixin:
         self._link_group_input(links, base_color_socket, group_node, "Base Color")
         self._link_group_input(links, base_alpha_socket, group_node, "Base Alpha")
         self._link_group_input(links, normal_color_socket, group_node, "Normal Color")
+        palette_gloss_socket, palette_gloss_default = scale_palette_gloss(
+            nodes, palette_gloss_socket, palette_glossiness if palette_glossiness is not None else 1.0, layer_gloss
+        )
+        self._set_socket_default(_input_socket(group_node, "Palette Glossiness"), palette_gloss_default)
         self._link_group_input(links, roughness_socket, group_node, "Roughness Source")
         self._link_group_input(links, specular_socket, group_node, "Specular Value")
         self._link_group_input(links, metallic_socket, group_node, "Metallic")

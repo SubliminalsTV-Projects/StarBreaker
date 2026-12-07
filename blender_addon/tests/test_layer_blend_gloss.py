@@ -191,5 +191,39 @@ class LayerBlendGlossTests(unittest.TestCase):
         self.assertIsNone(module.build_layer_blend_roughness(Importer((0, 0, 1)), Nodes(), record))
 
 
+
+class HardSurfaceLayerGlossTests(unittest.TestCase):
+    """HardSurface (``LayerAttribs_ApplyTintsAndPalette``) takes the same layerGloss as LayerBlend_V2."""
+
+    def test_floor_layer_gloss_is_gloss_mult(self):
+        # a18 lift floor panel_a_primary, layer panels_gen_a.mtl: GlossMult 0.9, Shininess 255
+        layer = SimpleNamespace(gloss_mult=0.9, layer_snapshot={"shininess": 255.0})
+        self.assertAlmostEqual(module.layer_gloss_factor(layer), 0.9)
+
+    def test_missing_layer_leaves_gloss_alone(self):
+        self.assertEqual(module.layer_gloss_factor(None), 1.0)
+        self.assertEqual(module.layer_gloss_factor(SimpleNamespace(gloss_mult=None, layer_snapshot={})), 1.0)
+
+    def test_palette_gloss_socket_is_scaled(self):
+        nodes = Nodes()
+        palette = Socket()
+        palette.default_value = 1.0
+        socket, default = module.scale_palette_gloss(nodes, palette, 1.0, 0.9)
+        self.assertAlmostEqual(socket.value(), 0.9)
+        self.assertAlmostEqual(default, 0.9)
+
+    def test_no_palette_scales_the_default(self):
+        socket, default = module.scale_palette_gloss(Nodes(), None, 0.8, 0.5)
+        self.assertIsNone(socket)
+        self.assertAlmostEqual(default, 0.4)
+
+    def test_unit_gloss_adds_no_node(self):
+        nodes = Nodes()
+        palette = Socket()
+        socket, _ = module.scale_palette_gloss(nodes, palette, 1.0, 1.0)
+        self.assertIs(socket, palette)
+        self.assertEqual(len(nodes), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
