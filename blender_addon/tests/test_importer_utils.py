@@ -9,6 +9,7 @@ These tests run without a live Blender process (``bpy`` is stubbed out).
 
 from __future__ import annotations
 
+import math
 import sys
 import types
 import unittest
@@ -83,6 +84,7 @@ from starbreaker_addon.runtime.importer.materials import MaterialsMixin
 from starbreaker_addon.runtime.record_utils import (
     _illum_authored_emission_strength,
     _mesh_decal_authored_emission_strength,
+    material_glow_to_linear,
 )
 from starbreaker_addon.templates import screen_effects_apply_crt
 from starbreaker_addon.runtime.importer.utils import (
@@ -571,7 +573,7 @@ class TestMeshDecalEmissionStrength(unittest.TestCase):
                 ],
             }
         )
-        self.assertAlmostEqual(_mesh_decal_authored_emission_strength(unlinked), 0.25)
+        self.assertAlmostEqual(_mesh_decal_authored_emission_strength(unlinked), 25.0)  # 400 * 0.25^2
 
 
     def test_mesh_decal_emissive_texture_still_emits(self) -> None:
@@ -585,9 +587,20 @@ class TestMeshDecalEmissionStrength(unittest.TestCase):
         )
 
 
+class TestMaterialGlowToLinear(unittest.TestCase):
+    # common: MaterialGlowToLinearGlow(m) = m * m * 400, LinearGlowToMaterialGlow(l) = sqrt(l) / 20
+    def test_the_engine_curve(self) -> None:
+        for glow, linear in ((0.0, 0.0), (0.05, 1.0), (0.25, 25.0), (0.9, 324.0), (1.0, 400.0)):
+            self.assertAlmostEqual(material_glow_to_linear(glow), linear, places=9)
+
+    def test_it_inverts_as_linear_glow_to_material_glow(self) -> None:
+        for glow in (0.05, 0.09, 0.25, 0.9):
+            self.assertAlmostEqual(math.sqrt(material_glow_to_linear(glow)) / 20.0, glow, places=9)
+
+
 class TestIllumEmissionStrength(unittest.TestCase):
     def test_glow_is_the_strength_not_the_emissive_color(self) -> None:
-        # Beacon White bootlight_m: Illum CalculateEmissive takes MatEmissiveColor.a (Glow).
+        # Beacon White bootlight_m: Illum CalculateEmissive takes MatEmissiveColor.a, Glow as linear glow.
         bootlight = SubmaterialRecord.from_value(
             {
                 "shader_family": "Illum",
@@ -598,7 +611,7 @@ class TestIllumEmissionStrength(unittest.TestCase):
                 ],
             }
         )
-        self.assertAlmostEqual(_illum_authored_emission_strength(bootlight), 0.1)
+        self.assertAlmostEqual(_illum_authored_emission_strength(bootlight), 4.0)  # 400 * 0.1^2
 
     def test_emissive_color_alone_does_not_glow(self) -> None:
         unlit = SubmaterialRecord.from_value(

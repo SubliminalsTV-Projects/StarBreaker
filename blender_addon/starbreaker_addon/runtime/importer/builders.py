@@ -91,6 +91,7 @@ from ..record_utils import (
     _suppresses_virtual_tint_palette_stencil_input,
     _uses_vertex_color_tint,
     _uses_virtual_tint_palette_decal,
+    material_glow_to_linear,
 )
 from .utils import _canonical_source_name
 from ...manifest import LayerManifestEntry, MaterialSidecar, PaletteRecord, SubmaterialRecord, TextureReference
@@ -1862,7 +1863,7 @@ class BuildersMixin:
                 )
                 self._set_socket_default(
                     _input_socket(shader_group, "Emission Strength"),
-                    max(_float_authored_attribute(submaterial, "Glow"), 1.0),
+                    max(material_glow_to_linear(_float_authored_attribute(submaterial, "Glow")), 1.0),
                 )
         self._set_socket_default(_input_socket(shader_group, "Instance Glow"), (0.0, 0.0, 0.0, 1.0))
         if takes_linked_glow(self.context, submaterial):

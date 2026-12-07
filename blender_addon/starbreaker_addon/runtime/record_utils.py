@@ -305,6 +305,27 @@ def _float_authored_attribute(submaterial: SubmaterialRecord, *names: str) -> fl
     return 0.0
 
 
+MATERIAL_GLOW_FACTOR = 20.0
+
+
+def material_glow_to_linear(glow: float) -> float:
+    """An mtl's ``Glow`` as the linear glow the shaders read: ``400 * Glow^2``.
+
+    ``common`` defines ``MaterialGlowToLinearGlow(m) = m * m * 400`` and its
+    inverse ``LinearGlowToMaterialGlow(l) = sqrt(l) / 20``. Decal and
+    PlanetTerrain call the inverse on ``MatEmissiveColor.a``, and HardSurface
+    round-trips ``matGlowStr`` through both, so the shaders hold linear glow
+    there. That linear glow, like the instance's linked glow, goes straight
+    into ``CalculateEmissive``.
+
+    The packing itself is CPU code: that the mtl's ``Glow`` is the material
+    glow the CPU converts on the way into ``MatEmissiveColor.a`` (Illum,
+    HardSurface, MeshDecal) and ``mtlGlow_glowFactor.x`` (LayerBlend_V2) is
+    inferred from captures, where the raw value fell 8 to 65 times short.
+    """
+    return glow * glow * MATERIAL_GLOW_FACTOR * MATERIAL_GLOW_FACTOR
+
+
 def _mesh_decal_authored_emission_strength(
     submaterial: SubmaterialRecord,
     *,
@@ -312,7 +333,7 @@ def _mesh_decal_authored_emission_strength(
 ) -> float:
     glow_value = _float_authored_attribute(submaterial, "Glow")
     if glow_value > 0.0:
-        return glow_value
+        return material_glow_to_linear(glow_value)
     if emissive_texture_path:
         return 1.0
     return 0.0
@@ -325,11 +346,11 @@ def _illum_authored_emission_strength(
     name_fallback: bool = True,
 ) -> float:
     # Illum CalculateEmissive(glowColour, MatEmissiveColor.a, instGlow): the
-    # strength is Glow and the color is the layer Albedo. The authored
-    # Emissive color does not enter the shader.
+    # strength is Glow as linear glow and the color is the layer Albedo. The
+    # authored Emissive color does not enter the shader.
     glow_value = _float_authored_attribute(submaterial, "Glow")
     if glow_value > 0.0:
-        return glow_value
+        return material_glow_to_linear(glow_value)
 
     if emissive_texture_path:
         return 1.0

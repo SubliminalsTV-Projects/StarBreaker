@@ -138,7 +138,7 @@ class LayerBlendGlowTests(unittest.TestCase):
     def test_glow_is_the_strength_and_layer_one_the_colour(self):
         applied, out, _ = emit(material())
         self.assertTrue(applied)
-        self.assertEqual(out.inputs["Emission Strength"].default_value, 0.25)
+        self.assertAlmostEqual(out.inputs["Emission Strength"].default_value, 25.0)  # 400 * 0.25^2
         self.assertColor(_value(out.inputs["Emission Color"]), (1.0, 0.2, 0.0))
 
     def test_layer_one_weighs_in_squared(self):

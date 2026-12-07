@@ -55,6 +55,7 @@ from .animation_fps import (
     extend_frame_end,
     reconcile_animation_fps,
 )
+from .record_utils import material_glow_to_linear
 from .validators import (
     _purge_orphaned_file_backed_images,
     _purge_orphaned_managed_materials,
@@ -1608,7 +1609,7 @@ def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: 
             node_tree = getattr(material, "node_tree", None)
             if node_tree is None:
                 continue
-            base_strength = _submaterial_authored_glow(submaterial)
+            base_strength = material_glow_to_linear(_submaterial_authored_glow(submaterial))
             material_changed = False
             for node in getattr(node_tree, "nodes", []):
                 if getattr(node, "bl_idname", "") != "ShaderNodeGroup":

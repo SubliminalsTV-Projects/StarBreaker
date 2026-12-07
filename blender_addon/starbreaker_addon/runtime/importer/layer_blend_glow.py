@@ -8,15 +8,16 @@ EmissiveMap instead when ``MISC_FLAG_USE_EMISSIVE_MAP`` is set) and adds
 ShadeLib ``CalculateEmissive(GlowColour, materialGlow, objectGlow)`` =
 ``materialGlow * GlowColour`` (+ the instance's linked glow) to the emission:
 
-    emission = Glow * layerAlpha[0]^2 * lerp(base1, wear1, wear_1)
+    emission = 400 * Glow^2 * layerAlpha[0]^2 * lerp(base1, wear1, wear_1)
 
 ``layerAlpha[0]`` is the blend map's red channel (1 without ``%BLEND_MAP``);
 ``wear_1`` is layer 1's own wear alpha (``CalcBlendAlphaWithDetails`` with its
 ``WearDirtBlendFalloff``, then ``Layer_RemapWear`` by its shading model); the
 base layer's colour has had ``Layer_ApplyLayerEffects`` (the HAL shift), the
 wear layer's has not. The colour is taken before AO multiplies the Albedo. The
-material's ``Emissive`` colour does not enter the shader. ``Glow`` is the
-emission strength, as for Illum (``_illum_emission_strength``).
+material's ``Emissive`` colour does not enter the shader. ``materialGlow`` is
+``Glow`` as linear glow, ``400 * Glow^2`` (``material_glow_to_linear``), as for
+Illum (``_illum_emission_strength``).
 
 Not ported: the EmissiveMap (no LayerBlend_V2 material that authors Glow sets
 ``EmissiveMode`` 1), the instance's linked glow, and ``Emissive *= 1 -
@@ -27,7 +28,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..record_utils import _float_authored_attribute
+from ..record_utils import _float_authored_attribute, material_glow_to_linear
 from ..wear_utils import layer_shading_model, layer_wear_falloff, remap_start_for_shading_model
 from .layer_blend_color import _color_mix, _layer_color, _set_input
 
@@ -101,5 +102,5 @@ def apply_layer_blend_glow(importer: Any, nodes: Any, submaterial: Any, palette:
     if not isinstance(alpha, float):
         color = _scale(nodes, color, _square(nodes, alpha))
     _set_input(surface, "Emission Color", color)
-    _set_input(surface, "Emission Strength", glow)
+    _set_input(surface, "Emission Strength", material_glow_to_linear(glow))
     return True
