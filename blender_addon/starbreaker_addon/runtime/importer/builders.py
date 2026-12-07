@@ -29,6 +29,7 @@ from ..illum_utils import blend_layer_terms as illum_blend_layer_terms, primary_
 from .layer_blend_iridescence import apply_layer_blend_iridescence
 from .layer_blend_ao import apply_layer_blend_ao
 from .layer_blend_cloth import apply_layer_blend_cloth
+from .layer_blend_clearcoat import apply_layer_blend_clearcoat
 from .layer_blend_glow import apply_layer_blend_glow
 from .layer_blend_decals import apply_layer_blend_decals
 from .layer_blend_wear import layer_wear_alphas, stacked_wear
@@ -2578,6 +2579,7 @@ class BuildersMixin:
         apply_layer_blend_iridescence(self, nodes, submaterial, principled_group)
         apply_layer_blend_ao(self, nodes, submaterial, principled_group)
         apply_layer_blend_cloth(self, nodes, submaterial)
+        apply_layer_blend_clearcoat(self, nodes, submaterial)
 
         # Normal map.
         normal_path = textures["normal"]
