@@ -322,6 +322,7 @@ def _illum_authored_emission_strength(
     submaterial: SubmaterialRecord,
     *,
     emissive_texture_path: str | None = None,
+    name_fallback: bool = True,
 ) -> float:
     # Illum CalculateEmissive(glowColour, MatEmissiveColor.a, instGlow): the
     # strength is Glow and the color is the layer Albedo. The authored
@@ -333,6 +334,10 @@ def _illum_authored_emission_strength(
     if emissive_texture_path:
         return 1.0
 
+    if not name_fallback:
+        # Linked glow on: a material with no Glow glows only through its
+        # object's instance glow (linked_glow.py), not through its name.
+        return 0.0
     material_name = " ".join(
         part.lower()
         for part in (submaterial.submaterial_name, submaterial.blender_material_name)

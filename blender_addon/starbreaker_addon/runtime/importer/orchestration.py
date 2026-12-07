@@ -17,6 +17,7 @@ import re
 import uuid
 
 from .entity_lights import import_entity_lights
+from .linked_glow import instance_glow_by_brush, stamp_instance_glow
 from pathlib import Path
 from typing import Any, Callable
 
@@ -1097,6 +1098,7 @@ class OrchestrationMixin:
             anchor.matrix_local = SCENE_AXIS_CONVERSION_INV @ anchor.matrix_local
         interior_collection = self._ensure_interior_collection()
         interior_collection.objects.link(anchor)
+        glow_by_brush = instance_glow_by_brush(interior.lights)
 
         for placement in interior.placements:
             # A placement may carry its own `palette_id` (loadout-attached
@@ -1160,6 +1162,7 @@ class OrchestrationMixin:
                 target_collection=interior_collection,
             )
             self._apply_instance_metadata([placement_anchor, *clones], instance, effective_palette_id)
+            stamp_instance_glow(clones, glow_by_brush.get((placement.raw or {}).get("brush_id")))
             for clone in clones:
                 self.rebuild_object_materials(clone, effective_palette_id)
 

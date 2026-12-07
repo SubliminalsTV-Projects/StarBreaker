@@ -1974,20 +1974,21 @@ class GroupsMixin:
     def _ensure_runtime_illum_group(self) -> bpy.types.ShaderNodeTree:
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Runtime Illum",
-            "illum_v6",
+            "illum_v7",
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
                 "ShaderNodeBsdfPrincipled": 1,
                 "ShaderNodeEmission": 1,
                 "ShaderNodeMixRGB": 3,
+                "ShaderNodeVectorMath": 1,
                 "ShaderNodeGroup": 1,
                 "ShaderNodeAddShader": 1,
             },
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
             "StarBreaker Runtime Illum",
-            signature="illum_v6",
+            signature="illum_v7",
             inputs=[
                 ("Primary Color", "NodeSocketColor"),
                 ("Primary Alpha", "NodeSocketFloat"),
@@ -2005,10 +2006,12 @@ class GroupsMixin:
                 ("POM Strength", "NodeSocketFloat"),
                 ("Emission Color", "NodeSocketColor"),
                 ("Emission Strength", "NodeSocketFloat"),
+                ("Instance Glow", "NodeSocketColor"),
             ],
             outputs=[("Shader", "NodeSocketShader")],
         )
-        if group_tree.get("starbreaker_runtime_built_signature") == "illum_v6":
+        _set_group_input_default(group_input, "Instance Glow", (0.0, 0.0, 0.0, 1.0))
+        if group_tree.get("starbreaker_runtime_built_signature") == "illum_v7":
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
@@ -2084,14 +2087,21 @@ class GroupsMixin:
 
         emission = nodes.new("ShaderNodeEmission")
         emission.location = (-120, -220)
+        # CalculateEmissive(glowColour, Glow, instGlow): glowColour * (Glow + instGlow).
+        glow_sum = nodes.new("ShaderNodeVectorMath")
+        glow_sum.location = (-560, -260)
+        glow_sum.operation = "MULTIPLY_ADD"
+        links.new(_output_socket(group_input, "Emission Color"), glow_sum.inputs[0])
+        links.new(_output_socket(group_input, "Emission Strength"), glow_sum.inputs[1])
+        links.new(_output_socket(group_input, "Instance Glow"), glow_sum.inputs[2])
         emission_color = nodes.new("ShaderNodeMixRGB")
         emission_color.location = (-340, -220)
         emission_color.blend_type = "MULTIPLY"
         emission_color.inputs[0].default_value = 1.0
         links.new(color_mix.outputs[0], emission_color.inputs[1])
-        links.new(_output_socket(group_input, "Emission Color"), emission_color.inputs[2])
+        links.new(glow_sum.outputs[0], emission_color.inputs[2])
         links.new(emission_color.outputs[0], emission.inputs["Color"])
-        links.new(_output_socket(group_input, "Emission Strength"), emission.inputs["Strength"])
+        emission.inputs["Strength"].default_value = 1.0
 
         add_shader = nodes.new("ShaderNodeAddShader")
         add_shader.location = (120, -40)
@@ -2099,7 +2109,7 @@ class GroupsMixin:
         links.new(emission.outputs[0], add_shader.inputs[1])
 
         links.new(add_shader.outputs[0], group_output.inputs["Shader"])
-        group_tree["starbreaker_runtime_built_signature"] = "illum_v6"
+        group_tree["starbreaker_runtime_built_signature"] = "illum_v7"
         return group_tree
 
     def _ensure_runtime_parallax_group(

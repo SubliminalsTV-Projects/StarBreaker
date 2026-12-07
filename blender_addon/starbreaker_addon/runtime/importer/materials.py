@@ -57,6 +57,7 @@ from ..constants import (
     PROP_TEMPLATE_KEY,
 )
 from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
+from .linked_glow import linked_glow_enabled
 from ..record_utils import (
     _uses_vertex_color_tint,
     _layer_texture_reference,
@@ -1360,6 +1361,7 @@ class MaterialsMixin:
         return _illum_authored_emission_strength(
             submaterial,
             emissive_texture_path=self._texture_export_path(submaterial, "emissive"),
+            name_fallback=not linked_glow_enabled(self.context),
         )
 
 

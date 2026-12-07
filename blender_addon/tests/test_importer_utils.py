@@ -68,6 +68,12 @@ for _pkg in ("starbreaker_addon", "starbreaker_addon.runtime", "starbreaker_addo
 
 from starbreaker_addon.manifest import MaterialSidecar, SubmaterialRecord
 from starbreaker_addon.material_contract import ContractInput, ShaderGroupContract
+from starbreaker_addon.runtime.constants import PROP_INSTANCE_GLOW, SCENE_LINKED_GLOW_PROP
+from starbreaker_addon.runtime.importer.linked_glow import (
+    instance_glow_by_brush,
+    linked_glow_enabled,
+    stamp_instance_glow,
+)
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin
 from starbreaker_addon.runtime.record_utils import (
     _illum_authored_emission_strength,
@@ -598,6 +604,45 @@ class TestIllumEmissionStrength(unittest.TestCase):
             }
         )
         self.assertEqual(_illum_authored_emission_strength(unlit), 0.0)
+
+    def test_linked_glow_replaces_the_name_fallback(self) -> None:
+        # glow_a_linked authors no Glow: its light comes from the linked light.
+        linked = SubmaterialRecord.from_value(
+            {"shader_family": "Illum", "submaterial_name": "glow_a_linked", "authored_attributes": []}
+        )
+        self.assertEqual(_illum_authored_emission_strength(linked, name_fallback=False), 0.0)
+        self.assertEqual(_illum_authored_emission_strength(linked), 0.35, "the old value, for A/B")
+
+
+class TestLinkedGlow(unittest.TestCase):
+    @staticmethod
+    def _light(color, intensity_raw, **raw):
+        return types.SimpleNamespace(color=color, intensity_raw=intensity_raw, raw=raw)
+
+    def test_instance_glow_is_color_times_intensity_times_glow_multiplier(self) -> None:
+        lights = [
+            # elev_util_dropoff Light-2076 links the cage, BrushID 61.
+            self._light((1.0, 0.9, 0.8), 0.75, glow_multiplier=1.0, glow_link_brush_ids=[61]),
+            self._light((0.2, 0.4, 0.6), 1.0, glow_multiplier=2.0, glow_link_brush_ids=[61],
+                        link_ignores_color=True),
+            self._light((1.0, 1.0, 1.0), 9.0, glow_link_brush_ids=[]),
+        ]
+        glow = instance_glow_by_brush(lights)
+        self.assertEqual(sorted(glow), [61], "a light with no GeomLinks drives no brush")
+        for got, want in zip(glow[61], (0.75 + 2.0, 0.675 + 2.0, 0.6 + 2.0)):
+            self.assertAlmostEqual(got, want)
+
+    def test_stamp_sets_and_clears_the_object_property(self) -> None:
+        obj = {}
+        stamp_instance_glow([obj], (0.75, 0.7, 0.6))
+        self.assertEqual(obj[PROP_INSTANCE_GLOW], [0.75, 0.7, 0.6])
+        stamp_instance_glow([obj], None)
+        self.assertNotIn(PROP_INSTANCE_GLOW, obj)
+
+    def test_toggle_defaults_on(self) -> None:
+        self.assertTrue(linked_glow_enabled(types.SimpleNamespace(scene=types.SimpleNamespace())))
+        off = types.SimpleNamespace(scene=types.SimpleNamespace(**{SCENE_LINKED_GLOW_PROP: False}))
+        self.assertFalse(linked_glow_enabled(off))
 
 
 class TestScreenEffects(unittest.TestCase):

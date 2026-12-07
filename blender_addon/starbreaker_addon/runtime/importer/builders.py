@@ -31,6 +31,7 @@ from .layer_blend_ao import apply_layer_blend_ao
 from .layer_blend_cloth import apply_layer_blend_cloth
 from .layer_blend_clearcoat import apply_layer_blend_clearcoat
 from .layer_blend_glow import apply_layer_blend_glow
+from .linked_glow import link_instance_glow, linked_glow_enabled
 from .layer_blend_decals import apply_layer_blend_decals
 from .layer_blend_wear import layer_wear_alphas, stacked_wear
 from .layer_blend_cloth import _blend_channels as layer_blend_channels
@@ -2117,6 +2118,9 @@ class BuildersMixin:
         self._set_socket_default(_input_socket(shader_group, "POM Strength"), 0.0)
         self._set_socket_default(_input_socket(shader_group, "Emission Color"), (1.0, 1.0, 1.0, 1.0))
         self._set_socket_default(_input_socket(shader_group, "Emission Strength"), self._illum_emission_strength(submaterial))
+        self._set_socket_default(_input_socket(shader_group, "Instance Glow"), (0.0, 0.0, 0.0, 1.0))
+        if linked_glow_enabled(self.context):
+            link_instance_glow(nodes, links, shader_group)
 
         self._link_group_input(links, primary.color, shader_group, "Primary Color")
         self._link_group_input(links, primary.alpha, shader_group, "Primary Alpha")
