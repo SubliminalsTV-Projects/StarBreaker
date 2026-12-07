@@ -1134,6 +1134,24 @@ pub(super) fn tag_png_color_encoding(mut png: Vec<u8>, srgb: bool) -> Vec<u8> {
     png
 }
 
+/// p4k path of the engine's wear/dirt/frost detail map. LayerBlend_V2
+/// `GetAlphaBlendDetailMaps` samples `WearDirtFrostDetailMap` at `baseUV * 16`
+/// (x wear, y dirt, z frost); that it is bound to this file is inferred from its name.
+pub(crate) const WEAR_DETAIL_SOURCE: &str = r"Engine\EngineAssets\Textures\wearDirtFrost_mask.dds";
+/// Export-root path the add-on reads (`layer_blend_wear.py` `WEAR_DETAIL_EXPORT_PATH`).
+pub(crate) const WEAR_DETAIL_EXPORT: &str = "Engine/EngineAssets/Textures/wearDirtFrost_mask.png";
+
+/// The wear/dirt/frost detail map's top mip as a PNG, or `None` when it is absent or unreadable.
+pub(crate) fn load_wear_detail_map(p4k: &MappedP4k) -> Option<Vec<u8>> {
+    let entry = p4k.entry_case_insensitive(WEAR_DETAIL_SOURCE)?;
+    let base_bytes = p4k.read(entry).ok()?;
+    let sibling_reader = P4kSiblingReader { p4k, base_path: WEAR_DETAIL_SOURCE.to_string() };
+    let dds = DdsFile::from_split(&base_bytes, &sibling_reader).ok()?;
+    let (w, h) = dds.dimensions(0);
+    let rgba = dds.decode_rgba(0).ok()?;
+    encode_png_rgba(w, h, rgba).map(|png| tag_png_color_encoding(png, dds.is_srgb()))
+}
+
 pub(crate) fn load_diffuse_texture(
     p4k: &MappedP4k,
     tif_path: &str,
@@ -1465,6 +1483,27 @@ fn texture_path_looks_normal_gloss(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The engine's wear/dirt/frost detail map decodes from the game's own p4k:
+    /// a square map whose channels vary (prints each channel's mean and range).
+    #[test]
+    #[ignore = "needs SC_DATA_P4K"]
+    fn wear_detail_map_decodes_from_the_p4k() {
+        let Ok(p) = std::env::var("SC_DATA_P4K") else {
+            return;
+        };
+        let p4k = MappedP4k::open(&p).expect("open SC_DATA_P4K");
+        let png = load_wear_detail_map(&p4k).expect("wearDirtFrost_mask.dds decodes");
+        let image = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert!(image.width() >= 64 && image.width() == image.height(), "{}x{}", image.width(), image.height());
+        for channel in 0..3 {
+            let values: Vec<u8> = image.pixels().map(|px| px[channel]).collect();
+            let mean = values.iter().map(|&v| v as f64).sum::<f64>() / values.len() as f64 / 255.0;
+            let (min, max) = (*values.iter().min().unwrap(), *values.iter().max().unwrap());
+            println!("{}x{} channel {channel}: mean {mean:.3} min {min} max {max}", image.width(), image.height());
+            assert!(max > min, "channel {channel} is flat");
+        }
+    }
 
     /// Chunk types of a PNG in file order.
     fn png_chunks(png: &[u8]) -> Vec<(String, Vec<u8>)> {

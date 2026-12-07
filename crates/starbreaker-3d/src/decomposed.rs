@@ -2136,6 +2136,13 @@ pub(crate) fn write_decomposed_export(
                 insert_binary_file(&mut files, lut_path.to_string(), png);
             }
         }
+        // The wear/dirt/frost detail map the add-on's LayerBlend wear samples (GetAlphaBlendDetailMaps).
+        let detail_path = crate::pipeline::WEAR_DETAIL_EXPORT;
+        if !existing_asset_paths.is_some_and(|paths| paths.contains(&detail_path.to_ascii_lowercase())) {
+            if let Some(png) = crate::pipeline::load_wear_detail_map(p4k) {
+                insert_binary_file(&mut files, detail_path.to_string(), png);
+            }
+        }
     }
     log::info!("[timing][decomposed] manifests: {:.2}s", phase_start.elapsed().as_secs_f32());
     log::info!("[timing][decomposed] total: {:.2}s", total_start.elapsed().as_secs_f32());
