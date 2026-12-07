@@ -11,8 +11,13 @@ Sources (decoded engine shaders):
   ``WearDirtBlendFalloff`` as softness, then ``Layer_RemapWear`` for Paint,
   ClearCoat Paint and Cloth shading models.
 
-``engine_wear_alpha`` / ``remap_wear`` / ``wear_amount`` are the reference
-implementation the node group is tested against.
+- ``layerLib`` ``AddBlendAlphaDetails`` (LayerBlend_V2 only, through
+  ``CalcBlendAlphaWithDetails``): ``saturate(0.25 * blendAlpha / detail^2)``
+  between ``CalcBlendAlpha`` and ``Layer_RemapWear``. HardSurface has no detail
+  term.
+
+``engine_wear_alpha`` / ``add_blend_alpha_details`` / ``remap_wear`` /
+``wear_amount`` are the reference implementation the node group is tested against.
 """
 
 from __future__ import annotations
@@ -21,6 +26,8 @@ from dataclasses import dataclass
 from typing import Any
 
 VERTEX_WEAR_SCALE = 0.95  # layerLib CalculateVertexWear
+WEAR_DETAIL_SCALE = 16.0  # LayerBlend_V2 GetAlphaBlendDetailMaps detailScale
+WEAR_DETAIL_REST = 0.5  # its detail value without wear, dirt or frost: no change
 _MAX_SLOPE_RATIO = 1.0 / 255.0  # layerLib CalcBlendInAlpha
 
 # Layer.cfxb parameter defaults, used when a layer does not author them.
@@ -54,6 +61,14 @@ def engine_wear_alpha(blend_map: float, amount: float, softness: float) -> float
     in_alpha = _saturate(hard_alpha + (soft_alpha - hard_alpha) * softness)
     out_alpha = 1.0 + (blend_map * blend_map - 1.0) * _saturate(2.0 * amount - 1.0)
     return 1.0 - in_alpha * out_alpha
+
+
+def add_blend_alpha_details(blend_alpha: float, detail: float) -> float:
+    """layerLib ``AddBlendAlphaDetails``: ``saturate(0.25 * blendAlpha / detail^2)``; 0.5 changes nothing."""
+    squared = detail * detail
+    if squared <= 0.0:
+        return 1.0 if blend_alpha > 0.0 else 0.0
+    return _saturate(0.25 * blend_alpha / squared)
 
 
 def remap_wear(wear_alpha: float, start: float) -> float:

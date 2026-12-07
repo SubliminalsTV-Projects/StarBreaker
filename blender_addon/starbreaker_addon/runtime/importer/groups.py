@@ -801,7 +801,9 @@ class GroupsMixin:
         Inputs: Blend Map (primary layer TexSlot8 sample), Blend Falloff
         (layer WearDirtBlendFalloff), Wear Blend Base, Instance Wear, Use
         Vertex Colors (COLOR_0 alpha = vertex wear), Remap Start (shading
-        model remap; 0 = none), Use Damage. Outputs: Wear Factor, Damage Factor.
+        model remap; 0 = none), Use Damage, Wear Detail + Use Wear Detail
+        (LayerBlend_V2's WearDirtFrostDetailMap red; off: no change). Outputs:
+        Wear Factor, Damage Factor.
         """
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Wear Input",

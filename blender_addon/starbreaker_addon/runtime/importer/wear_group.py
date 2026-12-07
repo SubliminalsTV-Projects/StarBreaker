@@ -1,8 +1,9 @@
 """Node graph of the ``StarBreaker Wear Input`` group (engine HardSurface wear).
 
 Mirrors ``runtime.wear_utils`` node for node: vertex alpha wear, the
-primary layer blend-map threshold (``CalcBlendAlpha``) and the shading-model
-remap (``Layer_RemapWear``). The damage output keeps COLOR_0.B gated by
+primary layer blend-map threshold (``CalcBlendAlpha``), LayerBlend_V2's wear
+detail (``AddBlendAlphaDetails``, on only with ``Use Wear Detail``) and the
+shading-model remap (``Layer_RemapWear``). The damage output keeps COLOR_0.B gated by
 ``Use Damage``.
 """
 
@@ -10,10 +11,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..wear_utils import VERTEX_WEAR_SCALE
+from ..wear_utils import VERTEX_WEAR_SCALE, WEAR_DETAIL_REST
 from ..node_utils import _output_socket
 
-WEAR_INPUT_SIGNATURE = "wear_input_v2"
+WEAR_INPUT_SIGNATURE = "wear_input_v3"
 WEAR_INPUT_SOCKETS = [
     ("Blend Map", "NodeSocketColor"),
     ("Blend Falloff", "NodeSocketFloat"),
@@ -22,12 +23,14 @@ WEAR_INPUT_SOCKETS = [
     ("Use Vertex Colors", "NodeSocketFloat"),
     ("Remap Start", "NodeSocketFloat"),
     ("Use Damage", "NodeSocketFloat"),
+    ("Wear Detail", "NodeSocketFloat"),
+    ("Use Wear Detail", "NodeSocketFloat"),
 ]
 WEAR_OUTPUT_SOCKETS = [
     ("Wear Factor", "NodeSocketFloat"),
     ("Damage Factor", "NodeSocketFloat"),
 ]
-WEAR_MATH_NODE_COUNT = 22
+WEAR_MATH_NODE_COUNT = 28
 
 _MAX_SLOPE_RATIO = 1.0 / 255.0
 
@@ -91,6 +94,23 @@ def build_wear_input_graph(nodes: Any, links: Any, group_input: Any, group_outpu
         "MULTIPLY_ADD", math("MULTIPLY_ADD", blend, blend, -1.0), out_t, 1.0, label="CalcBlendOutAlpha"
     )
     wear_alpha = math("SUBTRACT", 1.0, math("MULTIPLY", in_alpha, out_alpha), label="CalcBlendAlpha")
+
+    # AddBlendAlphaDetails = saturate(0.25 * blendAlpha / detail^2); detail 0.5 (Use Wear Detail 0) is no change.
+    # A detail of 0 divides by ~0: saturate gives 1 where the alpha is above 0, as on the GPU.
+    detail = math(
+        "MULTIPLY_ADD",
+        math("SUBTRACT", socket("Wear Detail"), WEAR_DETAIL_REST),
+        socket("Use Wear Detail"),
+        WEAR_DETAIL_REST,
+    )
+    detail_squared = math("MAXIMUM", math("MULTIPLY", detail, detail), 1e-6)
+    wear_alpha = math(
+        "DIVIDE",
+        math("MULTIPLY", wear_alpha, 0.25),
+        detail_squared,
+        clamp=True,
+        label="AddBlendAlphaDetails",
+    )
 
     # Layer_RemapWear
     start = socket("Remap Start")

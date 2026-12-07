@@ -21,15 +21,18 @@ ADDON_ROOT = Path(__file__).resolve().parents[1]
 BLENDER = Path(os.environ.get("BLENDER_BIN", r"C:\Program Files\Blender Foundation\Blender 5.1\blender.exe"))
 
 VERTEX_ALPHA = 0.4
-# (blend map, falloff, WearBlendBase, instance wear, use vertex colours, remap start)
+# (blend map, falloff, WearBlendBase, instance wear, use vertex colours, remap start, wear detail, use detail)
 CASES = [
-    (0.5, 0.5, 0.0, 0.0, 0.0, 0.0),
-    (0.5, 1.0, 0.25, 0.0, 0.0, 0.0),
-    (0.3, 0.01, 0.18, 0.0, 0.0, 0.0),
-    (0.7, 0.5, 0.18, 0.9, 1.0, 0.0),
-    (0.2, 0.8, 0.6, 0.0, 1.0, 0.0),
-    (0.1, 0.5, 1.0, 0.0, 0.0, 0.5),
-    (0.6, 0.3, 0.9, 0.0, 0.0, 0.25),
+    (0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+    (0.5, 1.0, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0),
+    (0.3, 0.01, 0.18, 0.0, 0.0, 0.0, 0.0, 0.0),
+    (0.7, 0.5, 0.18, 0.9, 1.0, 0.0, 0.0, 0.0),
+    (0.2, 0.8, 0.6, 0.0, 1.0, 0.0, 0.0, 0.0),
+    (0.1, 0.5, 1.0, 0.0, 0.0, 0.5, 0.0, 0.0),
+    (0.6, 0.3, 0.9, 0.0, 0.0, 0.25, 0.0, 0.0),
+    (0.5, 0.5, 0.3, 0.0, 0.0, 0.0, 0.62, 1.0),
+    (0.5, 0.5, 0.3, 0.0, 0.0, 0.25, 0.35, 1.0),
+    (0.4, 0.3, 0.15, 0.0, 0.0, 0.0, 0.5, 1.0),
 ]
 
 SCRIPT = textwrap.dedent(
@@ -85,13 +88,17 @@ SCRIPT = textwrap.dedent(
         plane.data.materials.append(mat)
         return render()
     out = []
-    for blend, falloff, base, inst, use_vc, remap in {cases!r}:
+    for blend, falloff, base, inst, use_vc, remap, detail, use_detail in {cases!r}:
         got = emit({{
             "Blend Map": blend, "Blend Falloff": falloff, "Wear Blend Base": base,
             "Instance Wear": inst, "Use Vertex Colors": use_vc, "Remap Start": remap,
+            "Wear Detail": detail, "Use Wear Detail": use_detail,
         }})
         amount = wear_utils.wear_amount(base, inst, {alpha!r} if use_vc else 0.0)
-        expected_value = wear_utils.remap_wear(wear_utils.engine_wear_alpha(blend, amount, falloff), remap)
+        alpha = wear_utils.engine_wear_alpha(blend, amount, falloff)
+        if use_detail:
+            alpha = wear_utils.add_blend_alpha_details(alpha, detail)
+        expected_value = wear_utils.remap_wear(alpha, remap)
         out.append([got, emit(float(expected_value)), expected_value])
     print("SB_RESULT", json.dumps(out))
     """

@@ -1,8 +1,8 @@
 """LayerBlend_V2 wear against GetLayerAttribs / BlendLayers_BranchGradWear.
 
 wearAmt = saturate(objectWear - 0.95 x vertex red) (red only under %WEAR_DIRT_AO_VERTEX); each layer's
-blendAlpha = Layer_RemapWear(CalcBlendAlpha(WearMap, wearAmt, falloff_i), model_i), with the WearMap
-(TexSlot11) at base UV and no WearBlendBase. The wear group node is stood in for by wear_utils' reference.
+blendAlpha = Layer_RemapWear(AddBlendAlphaDetails(CalcBlendAlpha(WearMap, wearAmt, falloff_i), wearDetail),
+model_i), with the WearMap (TexSlot11) at base UV, the wear detail map's red at base UV x 16 and no WearBlendBase. The wear group node is stood in for by wear_utils' reference.
 """
 
 from pathlib import Path
@@ -31,7 +31,7 @@ if "mathutils" not in sys.modules:  # constants imports it; nothing here uses it
 
 from starbreaker_addon.runtime.importer import layer_blend_wear as module  # noqa: E402
 from starbreaker_addon.runtime.wear_utils import (  # noqa: E402
-    CLOTH_COMPLEMENT_START, PAINT_PRIMER_START, engine_wear_alpha, remap_wear,
+    CLOTH_COMPLEMENT_START, PAINT_PRIMER_START, add_blend_alpha_details, engine_wear_alpha, remap_wear,
 )
 
 MATH = {
@@ -68,6 +68,8 @@ class Node(SimpleNamespace):
             assert get["Use Vertex Colors"] == 0.0 and get["Use Damage"] == 0.0
             amount = max(0.0, min(1.0, max(get["Wear Blend Base"], get["Instance Wear"])))
             alpha = engine_wear_alpha(get["Blend Map"], amount, get["Blend Falloff"])
+            if get["Use Wear Detail"]:
+                alpha = add_blend_alpha_details(alpha, get["Wear Detail"])
             return remap_wear(alpha, get["Remap Start"])
         raise AssertionError(self.kind)
 
@@ -85,7 +87,7 @@ class Nodes(list):
         if kind == "ShaderNodeGroup":
             node.inputs = {name: Socket() for name in (
                 "Blend Map", "Blend Falloff", "Wear Blend Base", "Instance Wear",
-                "Use Vertex Colors", "Remap Start", "Use Damage")}
+                "Use Vertex Colors", "Remap Start", "Use Damage", "Wear Detail", "Use Wear Detail")}
             node.outputs = {"Wear Factor": Socket(node)}
         elif kind == "ShaderNodeAttribute":
             node.inputs = []
@@ -99,9 +101,9 @@ class Nodes(list):
 
 
 class Importer:
-    def __init__(self, wear, wear_map=0.4, geometry_wear=False):
+    def __init__(self, wear, wear_map=0.4, geometry_wear=False, detail=None):
         self.wear, self.wear_map, self.images = wear, wear_map, []
-        self.geometry_wear = geometry_wear
+        self.geometry_wear, self.detail, self.tilings = geometry_wear, detail, []
 
     def _wear_strength(self):
         return self.wear
@@ -111,7 +113,16 @@ class Importer:
 
     def _image_node(self, nodes, path, **kwargs):
         self.images.append(path)
+        if path == module.WEAR_DETAIL_EXPORT_PATH:
+            # Not exported: no node. Exported: the map's RGB (red = wear detail).
+            if self.detail is None:
+                return None
+            return SimpleNamespace(outputs=[Socket(value=(self.detail, 0.5, 0.5))])
         return SimpleNamespace(outputs=[Socket(value=self.wear_map)])
+
+    def _apply_uv_tiling(self, nodes, links, image, tile, **kwargs):
+        self.tilings.append(tile)
+        return image
 
     def _ensure_runtime_wear_input_group(self):
         return object()
@@ -163,7 +174,30 @@ class LayerBlendWearTests(unittest.TestCase):
             if value is None:
                 continue
             self.assertAlmostEqual(alpha.value(), value)
-        self.assertEqual(set(importer.images), {"wear"})  # TexSlot11, never the HardSurface TexSlot8
+        # TexSlot11, never the HardSurface TexSlot8 (and the detail map, not exported here).
+        self.assertEqual(set(importer.images), {"wear", module.WEAR_DETAIL_EXPORT_PATH})
+
+    def test_wear_detail_breaks_up_the_edge(self):
+        # CalcBlendAlphaWithDetails: AddBlendAlphaDetails between CalcBlendAlpha and Layer_RemapWear, map at x16.
+        importer = Importer(wear=0.6, wear_map=0.4, detail=0.3)
+        alphas = module.layer_wear_alphas(importer, Nodes(), material())
+        self.assertAlmostEqual(alphas[0].value(), add_blend_alpha_details(engine_wear_alpha(0.4, 0.6, 0.3), 0.3))
+        self.assertAlmostEqual(alphas[1].value(), remap_wear(
+            add_blend_alpha_details(engine_wear_alpha(0.4, 0.6, 0.8), 0.3), 1 - CLOTH_COMPLEMENT_START))
+        self.assertEqual(set(importer.tilings), {16.0})
+
+    def test_wear_detail_at_rest_changes_nothing(self):
+        plain = module.layer_wear_alphas(Importer(wear=0.6), Nodes(), material())
+        rest = module.layer_wear_alphas(Importer(wear=0.6, detail=0.5), Nodes(), material())
+        for a, b in zip(plain, rest):
+            if a is not None:
+                self.assertAlmostEqual(a.value(), b.value())
+
+    def test_add_blend_alpha_details(self):
+        self.assertAlmostEqual(add_blend_alpha_details(0.4, 0.5), 0.4)
+        self.assertAlmostEqual(add_blend_alpha_details(0.4, 1.0), 0.1)
+        self.assertEqual(add_blend_alpha_details(0.4, 0.25), 1.0)
+        self.assertEqual(add_blend_alpha_details(0.0, 0.0), 0.0)
 
     def test_no_wear_no_alphas(self):
         # CalcBlendAlpha is 0 everywhere at wearAmt 0; WearBlendBase does not enter LayerBlend.

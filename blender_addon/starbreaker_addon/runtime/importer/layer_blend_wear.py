@@ -10,7 +10,7 @@ where ``wear`` is ``CalculateVertexWear(wearDirtAO.x)`` (vertex colour red x 0.9
 both belong to HardSurface (``wear_utils``). ``BlendLayers_BranchGradWear`` then gives each layer
 its own alpha,
 
-    blendAlpha_i = Layer_RemapWear(CalcBlendAlphaWithDetails(wearMap, wearAmt, falloff_i), model_i)
+    blendAlpha_i = Layer_RemapWear(CalcBlendAlphaWithDetails(wearMap, wearAmt, falloff_i, wearDetail), model_i)
 
 with the base layer's ``WearDirtBlendFalloff`` and shading model, and weighs base layer i by
 ``layerAlpha[i] * (1 - blendAlpha_i)`` and wear layer i by ``layerAlpha[i] * blendAlpha_i``.
@@ -25,9 +25,17 @@ inference from the data (the Geist's gender nodes carry ``Wear="0.15"``), not en
 vertex colour is a BYTE_COLOR attribute, read through the sRGB curve, so the raw byte is recovered
 first (as ``layer_blend_ao`` does for the blue channel).
 
-Not ported: the wear detail map (``GetAlphaBlendDetailMaps`` samples the engine's
-``WearDirtFrostDetailMap`` x16 when the object has wear) and the paint primer term of
-``Layer_ApplyLayerEffects``, which scales a Paint layer's share of ``decalAmount``.
+``CalcBlendAlphaWithDetails`` breaks the edge up with ``wearDetail``: ``GetAlphaBlendDetailMaps`` samples
+the engine's ``WearDirtFrostDetailMap`` at ``baseUV * 16`` (red = wear) when the shader quality is above
+LOW and the object has wear, dirt or frost, else 0.5, and ``AddBlendAlphaDetails`` takes
+``saturate(0.25 * blendAlpha / wearDetail^2)`` (0.5 changes nothing). The exporter writes the map once per
+export root (``WEAR_DETAIL_EXPORT_PATH``, from ``Engine/EngineAssets/Textures/wearDirtFrost_mask.dds``:
+its binding to that sampler is inferred from the name; its channels average 0.50). The add-on always
+samples it: with no object wear ``wearAmt`` is 0, ``CalcBlendAlpha`` is 0 and the detail changes nothing.
+Without the exported map the wear is undetailed, as before.
+
+Not ported: the paint primer term of ``Layer_ApplyLayerEffects``, which scales a Paint layer's share
+of ``decalAmount``.
 """
 
 from __future__ import annotations
@@ -36,10 +44,12 @@ from typing import Any
 
 from ..constants import PROP_GEOMETRY_WEAR
 from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
-from ..wear_utils import VERTEX_WEAR_SCALE, layer_shading_model, layer_wear_falloff, remap_start_for_shading_model
+from ..wear_utils import VERTEX_WEAR_SCALE, WEAR_DETAIL_SCALE, layer_shading_model, layer_wear_falloff, remap_start_for_shading_model
 from .layer_blend_ao import _channel, _srgb_encode
 
 WEAR_LABEL = "StarBreaker LayerBlend Wear"
+# Written by the exporter (crate ``pipeline::textures::WEAR_DETAIL_EXPORT``).
+WEAR_DETAIL_EXPORT_PATH = "Engine/EngineAssets/Textures/wearDirtFrost_mask.png"
 
 
 def _math(nodes: Any, operation: str, first: Any, second: Any = 0.0, *, clamp: bool = False) -> Any:
@@ -123,7 +133,20 @@ def layer_wear_alpha(
     else:
         links.new(amount, instance)
     importer._link_group_input(links, image.outputs[0], group, "Blend Map")
+    detail = wear_detail_socket(importer, nodes, x=x - 220, y=y - 120)
+    if detail is not None:
+        importer._set_socket_default(_input_socket(group, "Use Wear Detail"), 1.0)
+        links.new(detail, _input_socket(group, "Wear Detail"))
     return _output_socket(group, "Wear Factor")
+
+
+def wear_detail_socket(importer: Any, nodes: Any, *, x: int, y: int) -> Any:
+    """``wearDetail``: the detail map's red at ``baseUV * 16`` (one node per material), or None without the map."""
+    image = importer._image_node(nodes, WEAR_DETAIL_EXPORT_PATH, x=x, y=y, is_color=False)
+    if image is None:
+        return None
+    image = importer._apply_uv_tiling(nodes, nodes.id_data.links, image, WEAR_DETAIL_SCALE, x=x - 320, y=y)
+    return _channel(nodes, image.outputs[0], 0)
 
 
 def layer_wear_alphas(importer: Any, nodes: Any, submaterial: Any) -> list[Any] | None:
