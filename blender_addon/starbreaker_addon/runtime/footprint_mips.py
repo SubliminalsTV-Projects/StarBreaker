@@ -104,5 +104,5 @@ def _image_path(image: Any) -> str:
         import bpy
 
         return bpy.path.abspath(image.filepath, library=image.library)
-    except ImportError:
+    except (ImportError, AttributeError):  # no Blender, or a test's stub bpy
         return image.filepath
