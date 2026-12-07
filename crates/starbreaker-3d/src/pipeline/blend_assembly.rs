@@ -4146,6 +4146,15 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             *anchor_parent_ptr,
             anchor_idprops.as_ref().map(|props| props.root_ptr).unwrap_or(0),
         );
+        // A prop worn on a joint (a backpack on its port's bone) names a bone
+        // of the package skeleton, not a node of its parent's mesh: it hangs
+        // on that bone, its transform in the bone's frame
+        if *anchor_parent_ptr == entity_root_ptr
+            && let (Some(rig), Some(node)) = (&rig_object, &instance.parent_node_name)
+            && let Some((bone, length)) = rig.bone(node)
+        {
+            starbreaker_blend::armature::set_bone_parent(&mut object_data, rig.object_ptr, bone, length);
+        }
         if instance.hidden {
             hide_object_viewport_and_render(&mut object_data);
         }

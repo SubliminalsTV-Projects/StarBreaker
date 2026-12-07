@@ -201,6 +201,8 @@ pub(super) struct RigObject {
     data: ArmatureData,
     anim: Option<(u64, Vec<u8>)>,
     actions: Vec<ActionData>,
+    /// Each bone's name and length, for objects parented to a bone.
+    bones: Vec<(String, f32)>,
 }
 
 /// Actions for `clips` on one ID: the first assigned through a new
@@ -286,7 +288,13 @@ impl RigObject {
         if let Some((ptr, _)) = &anim {
             write_ptr(&mut object, ID_ADT_OFFSET, *ptr);
         }
-        Ok(Some(Self { object_ptr, object, data, anim, actions }))
+        let bones = rests.iter().map(|rest| (rest.name.clone(), rest.length)).collect();
+        Ok(Some(Self { object_ptr, object, data, anim, actions, bones }))
+    }
+
+    /// The bone named `name` (any case): its own name and its length.
+    pub fn bone(&self, name: &str) -> Option<(&str, f32)> {
+        self.bones.iter().find(|(bone, _)| bone.eq_ignore_ascii_case(name)).map(|(bone, length)| (bone.as_str(), *length))
     }
 
     /// Write the `OB` block and its `AnimData`, the armature and its bones,

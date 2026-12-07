@@ -302,6 +302,21 @@ pub fn build_armature_object(
     data
 }
 
+/// `Object.partype` for an object parented to one bone of an armature.
+pub const PARBONE: i16 = 7;
+
+/// Parent `object` (an `Object` block) to the bone `bone` of the armature
+/// object at `armature_object_ptr`: it follows that pose bone. Blender puts a
+/// bone's child at the bone's tail (`ob_parbone`), so `parentinv` moves it
+/// back along the bone's Y axis by `bone_length`: the object's own transform
+/// is then in the bone's frame at its head, the joint.
+pub fn set_bone_parent(object: &mut [u8], armature_object_ptr: u64, bone: &str, bone_length: f32) {
+    write_i16(object, 418, PARBONE); // Object.partype
+    write_cstr_fixed(object, 432, 64, bone); // Object.parsubstr
+    write_ptr(object, 496, armature_object_ptr); // Object.parent
+    write_f32(object, 884 + 13 * 4, -bone_length); // Object.parentinv[3][1]
+}
+
 /// An Armature modifier deforming by vertex groups with `armature_object_ptr`.
 pub fn build_armature_modifier(name: &str, next_ptr: u64, prev_ptr: u64, armature_object_ptr: u64) -> Vec<u8> {
     let mut data = vec![0u8; ARMATURE_MODIFIER_SIZE];

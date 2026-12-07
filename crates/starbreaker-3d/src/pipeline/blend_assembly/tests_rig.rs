@@ -188,6 +188,43 @@ fn scene_blend_binds_skinned_objects_to_one_armature() {
     assert!(collected, "the armature is in a collection");
 }
 
+/// A prop worn on a bone (a backpack on its port's bone: scene.json's
+/// parent_node_name names a joint, not a node of its parent's mesh) hangs on
+/// that bone of the armature (PARBONE), its transform in the bone's frame at
+/// the joint: Blender puts a bone child at the tail, so parentinv moves it
+/// back by the bone's length. Before, it fell back to the entity root.
+#[test]
+fn scene_blend_hangs_a_prop_on_its_bone() {
+    use starbreaker_blend::armature::PARBONE;
+    let mut prop = scene_instance(1, "backpack", Some("head"), "Data/Objects/backpack.blend");
+    prop.parent_node_name = Some("JAW".into());
+    prop.position = [0.0, 0.03, -0.06];
+    let instances = [scene_instance(0, "head", None, "Data/Objects/head.blend"), prop];
+    let skinned = HashSet::from(["data/objects/head.blend".to_string()]);
+    let rig = SceneRig { bones: &bones(), skinned_assets: &skinned, clips: &[] };
+    let bytes = create_scene_blend_package_with_instances_and_decal_offsets(
+        "Test",
+        "character",
+        &instances,
+        &[],
+        &HashMap::new(),
+        &HashSet::new(),
+        &HashSet::new(),
+        Some(&rig),
+    )
+    .unwrap();
+    let blocks = parse_blend_blocks(&bytes);
+    let rigs = armature_objects(&blocks);
+    let anchor = object_block_by_name(&blocks, &scene_anchor_name("backpack"));
+    assert_eq!(ptr(anchor.data, 496), rigs[0].old_ptr, "parented to the armature");
+    assert_eq!(i16::from_le_bytes(anchor.data[418..420].try_into().unwrap()), PARBONE);
+    assert_eq!(cstr_at(anchor.data, 432, 64), "jaw", "the bone's own name");
+    let jaw = rig::bone_rests(&bones()).into_iter().find(|b| b.name == "jaw").unwrap();
+    let f = |off: usize| f32::from_le_bytes(anchor.data[off..off + 4].try_into().unwrap());
+    assert_eq!(f(884 + 13 * 4), -jaw.length, "parentinv takes the tail back to the joint");
+    assert_eq!([f(736), f(740), f(744)], [0.0, 0.03, -0.06], "the offset in the bone's frame");
+}
+
 fn clip(name: &str) -> crate::clip::Clip {
     use crate::clip::{BoneTrack, Keys, ScalarTrack};
     crate::clip::Clip {
