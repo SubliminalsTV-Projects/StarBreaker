@@ -70,6 +70,8 @@ SCENE_WEAR_STRENGTH_PROP = "starbreaker_wear_strength"
 # Use each object's geometry Wear (scene.json ``geometry_wear``) as its instance wear.
 SCENE_GEOMETRY_WEAR_PROP = "starbreaker_use_geometry_wear"
 PROP_GEOMETRY_WEAR = "starbreaker_geometry_wear"
+# Tiled gloss at the authored mip the scene camera's footprint selects (runtime/camera_footprint.py).
+SCENE_FOOTPRINT_MIPS_PROP = "starbreaker_match_game_filtering"
 # Linked glow (INFERRED): the glow a light drives on the brushes its GeomLinks name.
 SCENE_LINKED_GLOW_PROP = "starbreaker_use_linked_glow"
 # Linked glow on every material of a linked object, not only forward-rendered ones (A/B).

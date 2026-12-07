@@ -13,6 +13,8 @@ from bpy.types import Operator, Panel
 from gpu_extras.batch import batch_for_shader
 
 from .manifest import PackageBundle
+from .runtime.camera_footprint import reset_footprint_mips, update_camera_footprint_mips
+from .runtime.constants import SCENE_FOOTPRINT_MIPS_PROP
 from .palette import resolved_palette_id
 from .palette import paint_list_canonical_id
 from .runtime import (
@@ -1334,6 +1336,7 @@ class STARBREAKER_PT_tools(Panel):
         tuning.label(text="Layered Wear")
         tuning.prop(context.scene, SCENE_WEAR_STRENGTH_PROP, slider=True)
         tuning.prop(context.scene, SCENE_GEOMETRY_WEAR_PROP)
+        tuning.prop(context.scene, SCENE_FOOTPRINT_MIPS_PROP)
         tuning.prop(context.scene, SCENE_LINKED_GLOW_PROP)
         tuning.prop(context.scene, SCENE_LINKED_GLOW_ALL_PROP)
         if decal_offset_control_enabled(package_root):
@@ -1608,6 +1611,49 @@ def _material_refresh_prompt_timer(token: int | None = None) -> float | None:
     return None
 
 
+def _footprint_mips_timer() -> None:
+    scene = bpy.context.scene
+    if scene is not None and getattr(scene, SCENE_FOOTPRINT_MIPS_PROP, False):
+        update_camera_footprint_mips(scene, bpy.context.evaluated_depsgraph_get())
+    return None
+
+
+@persistent
+def _footprint_mips_depsgraph_post(scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph) -> None:
+    # The camera moved, its lens or the frame changed, or materials were rebuilt (at mip 0): size the
+    # mips again once the edits settle, on the main thread
+    if scene.camera is None or not getattr(scene, SCENE_FOOTPRINT_MIPS_PROP, False):
+        return
+    for update in depsgraph.updates:
+        data = update.id
+        if isinstance(data, (bpy.types.Material, bpy.types.Camera, bpy.types.Scene)) or data.original == scene.camera:
+            if bpy.app.timers.is_registered(_footprint_mips_timer):
+                bpy.app.timers.unregister(_footprint_mips_timer)
+            bpy.app.timers.register(_footprint_mips_timer, first_interval=0.3)
+            return
+
+
+@persistent
+def _footprint_mips_render_pre(scene: bpy.types.Scene, _depsgraph: object = None) -> None:
+    # Only a background render: there no timer runs, and this runs on the main thread. A render from
+    # the UI runs this on its job thread, where the timer above has already sized the mips
+    if bpy.app.background and getattr(scene, SCENE_FOOTPRINT_MIPS_PROP, False):
+        update_camera_footprint_mips(scene, bpy.context.evaluated_depsgraph_get())
+
+
+def _update_footprint_mips(scene: bpy.types.Scene, context: bpy.types.Context) -> None:
+    if getattr(scene, SCENE_FOOTPRINT_MIPS_PROP, False):
+        update_camera_footprint_mips(scene, context.evaluated_depsgraph_get(), force=True)
+    else:
+        reset_footprint_mips()
+
+
+_FOOTPRINT_HANDLERS = (
+    (bpy.app.handlers.depsgraph_update_post, _footprint_mips_depsgraph_post),
+    (bpy.app.handlers.render_pre, _footprint_mips_render_pre),
+)
+
+
 @persistent
 def _starbreaker_load_post(_dummy: object) -> None:
     global _AUTO_MATERIAL_REFRESH_TOKEN
@@ -1716,6 +1762,21 @@ def register() -> None:
                 "from engine code. Refresh materials to apply"
             ),
             default=False,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
+        SCENE_FOOTPRINT_MIPS_PROP,
+        BoolProperty(
+            name="Match game texture filtering (footprint mips)",
+            description=(
+                "Tiled layers read their gloss from the authored mip the GPU picks for the "
+                "scene camera's view (CIG bakes the weave's normal variance into the lower "
+                "gloss mips). Cycles and EEVEE otherwise read mip 0, so fine weaves turn "
+                "glossy. Sized per material from the scene camera, again when it moves"
+            ),
+            default=True,
+            update=_update_footprint_mips,
         ),
     )
     setattr(
@@ -1834,11 +1895,20 @@ def register() -> None:
             bpy.app.handlers.load_post.remove(handler)
     if _starbreaker_load_post not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_starbreaker_load_post)
+    for handlers, handler in _FOOTPRINT_HANDLERS:
+        for old in [h for h in handlers if getattr(h, "__name__", "") == handler.__name__]:
+            handlers.remove(old)
+        handlers.append(handler)
 
 
 def unregister() -> None:
     if _starbreaker_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_starbreaker_load_post)
+    for handlers, handler in _FOOTPRINT_HANDLERS:
+        if handler in handlers:
+            handlers.remove(handler)
+    if bpy.app.timers.is_registered(_footprint_mips_timer):
+        bpy.app.timers.unregister(_footprint_mips_timer)
     for cls in reversed(CLASSES):
         try:
             bpy.utils.unregister_class(cls)
@@ -1850,6 +1920,8 @@ def unregister() -> None:
         delattr(bpy.types.Scene, SCENE_WEAR_STRENGTH_PROP)
     if hasattr(bpy.types.Scene, SCENE_GEOMETRY_WEAR_PROP):
         delattr(bpy.types.Scene, SCENE_GEOMETRY_WEAR_PROP)
+    if hasattr(bpy.types.Scene, SCENE_FOOTPRINT_MIPS_PROP):
+        delattr(bpy.types.Scene, SCENE_FOOTPRINT_MIPS_PROP)
     if hasattr(bpy.types.Scene, SCENE_LINKED_GLOW_PROP):
         delattr(bpy.types.Scene, SCENE_LINKED_GLOW_PROP)
     if hasattr(bpy.types.Scene, SCENE_LINKED_GLOW_ALL_PROP):
