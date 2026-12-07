@@ -7,6 +7,9 @@ material's own shared gloss map, the TexSlot3 ddna alpha (``LayerAttribs_AddMacr
 vSharedNormals, fSharedGloss, 0)``: ``Smoothness *= macroSmoothness``), before any decal. Roughness is
 1 - smoothness (ShadeLib ``GlossToRoughness``).
 
+A retroreflective base layer (``ShadingModel`` 5) scales its smoothness by ``1 - 0.2 * NdotV^2`` first
+(``layer_blend_retro``).
+
 Given each base layer's wear alpha (``layer_blend_wear``), each layer's smoothness is first
 ``lerp(base_i, wear_i, blendAlpha_i)``, as ``BlendLayers_BranchGradWear`` weighs it, and the one
 worn roughness comes back as the base with no separate wear roughness.
@@ -46,7 +49,13 @@ def _layer_smoothness(importer, nodes, layer, row):
         else:
             squared = _math(nodes, "MULTIPLY", image.outputs[0], image.outputs[0])
             smoothness = _math(nodes, "SUBTRACT", 1.0, squared, clamp=True)
-    return _math(nodes, "MULTIPLY", smoothness, layer_gloss_factor(layer), clamp=True)
+    smoothness = _math(nodes, "MULTIPLY", smoothness, layer_gloss_factor(layer), clamp=True)
+    if getattr(layer, "resolved_material", None):
+        # imported here: this module also loads on its own, without its package
+        from .layer_blend_retro import is_retroreflective_base, retroreflective_smoothness
+        if is_retroreflective_base(layer):
+            smoothness = retroreflective_smoothness(nodes, smoothness)
+    return smoothness
 
 
 def layer_gloss_factor(layer) -> float:

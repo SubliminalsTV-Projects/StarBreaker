@@ -36,6 +36,7 @@ from .layer_blend_decals import apply_layer_blend_decals
 from .layer_blend_wear import WEAR_LABEL, layer_wear_alphas, stacked_wear
 from .glass_pbr import build_glass_pbr_material
 from .layer_blend_cloth import _blend_channels as layer_blend_channels
+from .layer_blend_retro import apply_layer_blend_retro
 
 try:
     from mathutils import kdtree as _mathutils_kdtree
@@ -2517,6 +2518,7 @@ class BuildersMixin:
         apply_layer_blend_ao(self, nodes, submaterial, principled_group)
         apply_layer_blend_cloth(self, nodes, submaterial)
         apply_layer_blend_clearcoat(self, nodes, submaterial)
+        apply_layer_blend_retro(self, nodes, submaterial, principled_group)
 
         # Normal map.
         normal_path = textures["normal"]

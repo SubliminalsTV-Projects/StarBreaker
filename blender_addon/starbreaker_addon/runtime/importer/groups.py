@@ -23,6 +23,7 @@ from ..constants import POM_DETAIL_DEFAULT, SCENE_POM_DETAIL_PROP, pom_detail_se
 
 from .detail_group import DETAIL_NORMAL_FLAT, build_detail_gloss_roughness, build_detail_normal_color
 from .engine_f0 import ensure_engine_f0_group
+from .layer_blend_retro import ensure_retro_normal_group
 from .wear_group import (
     WEAR_INPUT_SIGNATURE,
     WEAR_INPUT_SOCKETS,
@@ -1199,13 +1200,15 @@ class GroupsMixin:
             Use F0              float   (1 = IOR, Specular Tint and Specular IOR Level come from F0
                                          through "StarBreaker Engine F0"; 0 = IOR 1.5, the Specular
                                          Tint input and level 0.5)
+            Retro Amount        float   (retroreflective layers' blend weight, ``layer_blend_retro``;
+                                         default 0, which leaves the normal unchanged)
 
         Outputs:
             Shader              shader
         """
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Runtime Principled",
-            "principled_v4",
+            "principled_v5",
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
@@ -1215,12 +1218,12 @@ class GroupsMixin:
                 "ShaderNodeNewGeometry": 1,
                 "ShaderNodeMix": 4,
                 "ShaderNodeMixRGB": 1,
-                "ShaderNodeGroup": 1,
+                "ShaderNodeGroup": 2,
             },
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
             "StarBreaker Runtime Principled",
-            signature="principled_v4",
+            signature="principled_v5",
             inputs=[
                 ("Base Color", "NodeSocketColor"),
                 ("Roughness", "NodeSocketFloat"),
@@ -1237,10 +1240,11 @@ class GroupsMixin:
                 ("Emission Strength", "NodeSocketFloat"),
                 ("F0", "NodeSocketColor"),
                 ("Use F0", "NodeSocketFloat"),
+                ("Retro Amount", "NodeSocketFloat"),
             ],
             outputs=[("Shader", "NodeSocketShader")],
         )
-        if group_tree.get("starbreaker_runtime_built_signature") == "principled_v4":
+        if group_tree.get("starbreaker_runtime_built_signature") == "principled_v5":
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
@@ -1260,6 +1264,7 @@ class GroupsMixin:
         _set_group_input_default(group_input, "Emission Strength", 0.0)
         _set_group_input_default(group_input, "F0", (0.04, 0.04, 0.04, 1.0))
         _set_group_input_default(group_input, "Use F0", 0.0)
+        _set_group_input_default(group_input, "Retro Amount", 0.0)
 
         # Normal map chain: NormalMap driven by Normal Color + Strength.
         normal_map = nodes.new("ShaderNodeNormalMap")
@@ -1280,12 +1285,20 @@ class GroupsMixin:
         links.new(_output_socket(geometry, "Normal"), normal_toggle.inputs[4])
         links.new(_output_socket(normal_map, "Normal"), normal_toggle.inputs[5])
 
+        # Retroreflective layers turn the blended normal toward the view.
+        retro = nodes.new("ShaderNodeGroup")
+        retro.node_tree = ensure_retro_normal_group(self)
+        retro.location = (-300, -300)
+        links.new(normal_toggle.outputs[1], retro.inputs["Normal"])
+        links.new(_output_socket(group_input, "Retro Amount"), retro.inputs["Retro Amount"])
+        shaded_normal = retro.outputs["Normal"]
+
         # Bump node: feeds off the toggled normal vector.
         bump = nodes.new("ShaderNodeBump")
         bump.location = (-200, -180)
         links.new(_output_socket(group_input, "Height"), _input_socket(bump, "Height"))
         links.new(_output_socket(group_input, "Bump Strength"), _input_socket(bump, "Strength"))
-        links.new(normal_toggle.outputs[1], _input_socket(bump, "Normal"))
+        links.new(shaded_normal, _input_socket(bump, "Normal"))
 
         # Toggle between "no bump" (normal_toggle output) and bump output.
         bump_toggle = nodes.new("ShaderNodeMix")
@@ -1293,7 +1306,7 @@ class GroupsMixin:
         if hasattr(bump_toggle, "data_type"):
             bump_toggle.data_type = "VECTOR"
         links.new(_output_socket(group_input, "Use Bump"), bump_toggle.inputs[0])
-        links.new(normal_toggle.outputs[1], bump_toggle.inputs[4])
+        links.new(shaded_normal, bump_toggle.inputs[4])
         links.new(_output_socket(bump, "Normal"), bump_toggle.inputs[5])
 
         # Principled BSDF.
@@ -1341,7 +1354,7 @@ class GroupsMixin:
         links.new(bump_toggle.outputs[1], _input_socket(principled, "Normal"))
 
         links.new(principled.outputs[0], group_output.inputs["Shader"])
-        group_tree["starbreaker_runtime_built_signature"] = "principled_v4"
+        group_tree["starbreaker_runtime_built_signature"] = "principled_v5"
         return group_tree
 
     def _ensure_runtime_hardsurface_stencil_group(self) -> bpy.types.ShaderNodeTree:
