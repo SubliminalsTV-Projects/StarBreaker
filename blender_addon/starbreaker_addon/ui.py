@@ -37,6 +37,7 @@ from .runtime import (
     SCENE_WEAR_STRENGTH_PROP,
     SCENE_GEOMETRY_WEAR_PROP,
     SCENE_LINKED_GLOW_PROP,
+    SCENE_LINKED_GLOW_ALL_PROP,
     animation_overlap_warnings,
     apply_animation_mode_to_package_root,
     apply_decal_offsets_to_package_root,
@@ -1334,6 +1335,7 @@ class STARBREAKER_PT_tools(Panel):
         tuning.prop(context.scene, SCENE_WEAR_STRENGTH_PROP, slider=True)
         tuning.prop(context.scene, SCENE_GEOMETRY_WEAR_PROP)
         tuning.prop(context.scene, SCENE_LINKED_GLOW_PROP)
+        tuning.prop(context.scene, SCENE_LINKED_GLOW_ALL_PROP)
         if decal_offset_control_enabled(package_root):
             tuning.label(text="Decal Offset")
             tuning.prop(package_root, PROP_DECAL_OFFSET_EXTERNAL, text="Exterior")
@@ -1733,6 +1735,20 @@ def register() -> None:
     )
     setattr(
         bpy.types.Scene,
+        SCENE_LINKED_GLOW_ALL_PROP,
+        BoolProperty(
+            name="Linked Glow: All Materials",
+            description=(
+                "Every material of a linked object takes its linked glow. Off (default): "
+                "only materials flagged forward_rendering (MtlFlags 0x8000) do. Which "
+                "materials take it is INFERRED; the flag is correlated, not dedicated. "
+                "Refresh materials to apply"
+            ),
+            default=False,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
         SCENE_ENGINE_GLOW_PROP,
         FloatProperty(
             name="Engine Glow",
@@ -1836,6 +1852,8 @@ def unregister() -> None:
         delattr(bpy.types.Scene, SCENE_GEOMETRY_WEAR_PROP)
     if hasattr(bpy.types.Scene, SCENE_LINKED_GLOW_PROP):
         delattr(bpy.types.Scene, SCENE_LINKED_GLOW_PROP)
+    if hasattr(bpy.types.Scene, SCENE_LINKED_GLOW_ALL_PROP):
+        delattr(bpy.types.Scene, SCENE_LINKED_GLOW_ALL_PROP)
     if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP):
         delattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP)
     if hasattr(bpy.types.Scene, SCENE_SHARED_GLOW_PROP):

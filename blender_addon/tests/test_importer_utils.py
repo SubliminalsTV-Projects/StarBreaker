@@ -68,11 +68,16 @@ for _pkg in ("starbreaker_addon", "starbreaker_addon.runtime", "starbreaker_addo
 
 from starbreaker_addon.manifest import MaterialSidecar, SubmaterialRecord
 from starbreaker_addon.material_contract import ContractInput, ShaderGroupContract
-from starbreaker_addon.runtime.constants import PROP_INSTANCE_GLOW, SCENE_LINKED_GLOW_PROP
+from starbreaker_addon.runtime.constants import (
+    PROP_INSTANCE_GLOW,
+    SCENE_LINKED_GLOW_ALL_PROP,
+    SCENE_LINKED_GLOW_PROP,
+)
 from starbreaker_addon.runtime.importer.linked_glow import (
     instance_glow_by_brush,
     linked_glow_enabled,
     stamp_instance_glow,
+    takes_linked_glow,
 )
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin
 from starbreaker_addon.runtime.record_utils import (
@@ -643,6 +648,23 @@ class TestLinkedGlow(unittest.TestCase):
         self.assertTrue(linked_glow_enabled(types.SimpleNamespace(scene=types.SimpleNamespace())))
         off = types.SimpleNamespace(scene=types.SimpleNamespace(**{SCENE_LINKED_GLOW_PROP: False}))
         self.assertFalse(linked_glow_enabled(off))
+
+    def test_only_forward_rendered_materials_take_the_glow(self) -> None:
+        # a18_hospital_palette_a: glow_linked carries MtlFlags 50364544 (0x8000 set),
+        # its layer material 50331648 (not set).
+        def mtl(flags):
+            return SubmaterialRecord.from_value(
+                {"authored_attributes": [{"name": "MtlFlags", "value": str(flags)}]}
+            )
+
+        default = types.SimpleNamespace(scene=types.SimpleNamespace())
+        self.assertTrue(takes_linked_glow(default, mtl(50364544)))
+        self.assertFalse(takes_linked_glow(default, mtl(50331648)))
+        self.assertFalse(takes_linked_glow(default, SubmaterialRecord.from_value({})))
+        every = types.SimpleNamespace(scene=types.SimpleNamespace(**{SCENE_LINKED_GLOW_ALL_PROP: True}))
+        self.assertTrue(takes_linked_glow(every, mtl(50331648)))
+        off = types.SimpleNamespace(scene=types.SimpleNamespace(**{SCENE_LINKED_GLOW_PROP: False}))
+        self.assertFalse(takes_linked_glow(off, mtl(50364544)))
 
 
 class TestScreenEffects(unittest.TestCase):

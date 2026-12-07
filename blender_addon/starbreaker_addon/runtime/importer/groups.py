@@ -308,7 +308,7 @@ class GroupsMixin:
     def _ensure_runtime_hard_surface_group(self) -> bpy.types.ShaderNodeTree:
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Runtime HardSurface",
-            "hard_surface_v35",
+            "hard_surface_v36",
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
@@ -317,7 +317,7 @@ class GroupsMixin:
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
             "StarBreaker Runtime HardSurface",
-            signature="hard_surface_v35",
+            signature="hard_surface_v36",
             inputs=[
                 ("Top Base Color", "NodeSocketColor"),
                 ("Top Alpha", "NodeSocketFloat"),
@@ -354,10 +354,11 @@ class GroupsMixin:
                 ("Displacement Strength", "NodeSocketFloat"),
                 ("Emission Color", "NodeSocketColor"),
                 ("Emission Strength", "NodeSocketFloat"),
+                ("Instance Glow", "NodeSocketColor"),
             ],
             outputs=[("Shader", "NodeSocketShader")],
         )
-        if group_tree.get("starbreaker_runtime_built_signature") == "hard_surface_v35":
+        if group_tree.get("starbreaker_runtime_built_signature") == "hard_surface_v36":
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
@@ -367,6 +368,7 @@ class GroupsMixin:
         _set_group_input_default(group_input, "StencilDiffuseColor2", (1.0, 1.0, 1.0, 1.0))
         _set_group_input_default(group_input, "StencilDiffuseColor3", (1.0, 1.0, 1.0, 1.0))
         _set_group_input_default(group_input, "Stencil Tone Mode", 0.0)
+        _set_group_input_default(group_input, "Instance Glow", (0.0, 0.0, 0.0, 1.0))
 
         def _mul_f(a, b, *, x, y):
             m = nodes.new("ShaderNodeMath")
@@ -771,13 +773,26 @@ class GroupsMixin:
             links.new(bump.outputs[0], normal_input)
         emission_color = _input_socket(principled, "Emission Color", "Emission")
         emission_strength = _input_socket(principled, "Emission Strength")
+        # HardSurface CalculateEmissive(glowColour, Glow, instGlow) with glowColour = albedo:
+        # emission = Emission Color * Emission Strength + Instance Glow * albedo.
+        instance_glow = nodes.new("ShaderNodeVectorMath")
+        instance_glow.location = (40, -520)
+        instance_glow.operation = "MULTIPLY"
+        links.new(_output_socket(group_input, "Instance Glow"), instance_glow.inputs[0])
+        links.new(stencil_tone_mix.outputs[0], instance_glow.inputs[1])
+        glow_sum = nodes.new("ShaderNodeVectorMath")
+        glow_sum.location = (200, -460)
+        glow_sum.operation = "MULTIPLY_ADD"
+        links.new(_output_socket(group_input, "Emission Color"), glow_sum.inputs[0])
+        links.new(_output_socket(group_input, "Emission Strength"), glow_sum.inputs[1])
+        links.new(instance_glow.outputs[0], glow_sum.inputs[2])
         if emission_color is not None:
-            links.new(_output_socket(group_input, "Emission Color"), emission_color)
+            links.new(glow_sum.outputs[0], emission_color)
         if emission_strength is not None:
-            links.new(_output_socket(group_input, "Emission Strength"), emission_strength)
+            emission_strength.default_value = 1.0
 
         links.new(principled.outputs[0], group_output.inputs["Shader"])
-        group_tree["starbreaker_runtime_built_signature"] = "hard_surface_v35"
+        group_tree["starbreaker_runtime_built_signature"] = "hard_surface_v36"
         return group_tree
 
     def _ensure_runtime_wear_input_group(self) -> bpy.types.ShaderNodeTree:

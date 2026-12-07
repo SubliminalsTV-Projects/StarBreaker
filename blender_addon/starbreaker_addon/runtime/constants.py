@@ -72,6 +72,8 @@ SCENE_GEOMETRY_WEAR_PROP = "starbreaker_use_geometry_wear"
 PROP_GEOMETRY_WEAR = "starbreaker_geometry_wear"
 # Linked glow (INFERRED): the glow a light drives on the brushes its GeomLinks name.
 SCENE_LINKED_GLOW_PROP = "starbreaker_use_linked_glow"
+# Linked glow on every material of a linked object, not only forward-rendered ones (A/B).
+SCENE_LINKED_GLOW_ALL_PROP = "starbreaker_linked_glow_all_materials"
 PROP_INSTANCE_GLOW = "starbreaker_instance_glow"
 SCENE_ENGINE_GLOW_PROP = "starbreaker_engine_glow_strength"
 SCENE_SHARED_GLOW_PROP = "starbreaker_shared_glow_strength"

@@ -31,7 +31,7 @@ from .layer_blend_ao import apply_layer_blend_ao
 from .layer_blend_cloth import apply_layer_blend_cloth
 from .layer_blend_clearcoat import apply_layer_blend_clearcoat
 from .layer_blend_glow import apply_layer_blend_glow
-from .linked_glow import link_instance_glow, linked_glow_enabled
+from .linked_glow import link_instance_glow, takes_linked_glow
 from .layer_blend_decals import apply_layer_blend_decals
 from .layer_blend_wear import layer_wear_alphas, stacked_wear
 from .layer_blend_cloth import _blend_channels as layer_blend_channels
@@ -1933,6 +1933,9 @@ class BuildersMixin:
                     _input_socket(shader_group, "Emission Strength"),
                     max(_float_authored_attribute(submaterial, "Glow"), 1.0),
                 )
+        self._set_socket_default(_input_socket(shader_group, "Instance Glow"), (0.0, 0.0, 0.0, 1.0))
+        if takes_linked_glow(self.context, submaterial):
+            link_instance_glow(nodes, links, shader_group)
 
         surface_shader = _output_socket(shader_group, "Shader")
         self._wire_surface_shader_to_output(nodes, links, surface_shader, output, plan, submaterial)
@@ -2119,7 +2122,7 @@ class BuildersMixin:
         self._set_socket_default(_input_socket(shader_group, "Emission Color"), (1.0, 1.0, 1.0, 1.0))
         self._set_socket_default(_input_socket(shader_group, "Emission Strength"), self._illum_emission_strength(submaterial))
         self._set_socket_default(_input_socket(shader_group, "Instance Glow"), (0.0, 0.0, 0.0, 1.0))
-        if linked_glow_enabled(self.context):
+        if takes_linked_glow(self.context, submaterial):
             link_instance_glow(nodes, links, shader_group)
 
         self._link_group_input(links, primary.color, shader_group, "Primary Color")
