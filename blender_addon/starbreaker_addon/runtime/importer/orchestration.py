@@ -64,6 +64,7 @@ from ..constants import (
     PROP_SUBMATERIAL_JSON,
     PROP_TEMPLATE_PATH,
     PROP_UI_DEFAULT_STATE_IS_OFF,
+    SCENE_AXIS_CONVERSION_INV,
     TEMPLATE_COLLECTION_NAME,
 )
 from ..package_ops import (
@@ -1090,6 +1091,10 @@ class OrchestrationMixin:
             )
         anchor.parent = parent
         anchor.matrix_local = _scene_matrix_to_blender(interior.container_transform)
+        if parent.get(PROP_PACKAGE_ROOT):
+            # Interiors sit in the root entity's CryEngine_Z_up frame. A root
+            # with no mesh (a socpak) has no such node, so apply its turn here.
+            anchor.matrix_local = SCENE_AXIS_CONVERSION_INV @ anchor.matrix_local
         interior_collection = self._ensure_interior_collection()
         interior_collection.objects.link(anchor)
 
