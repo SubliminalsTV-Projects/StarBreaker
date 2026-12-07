@@ -14,8 +14,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import bpy
 import numpy as np
+from bpy.app.handlers import persistent
 
+from .constants import SCENE_FOOTPRINT_MIPS_PROP
 from .footprint_mips import PROP_MIP0_PATH, _image_nodes, _image_path, gloss_mip_chain, select_footprint_mips
 
 # A bake size no layer's footprint exceeds 1 at: every gloss node back to mip 0.
@@ -48,8 +51,6 @@ def material_screen_density(scene: Any, depsgraph: Any, camera: Any) -> dict[str
 
 def apply_camera_footprint_mips(scene: Any, depsgraph: Any) -> list[tuple[str, str, int]]:
     """Re-point every seen material's gloss nodes at the mip its screen footprint selects."""
-    import bpy
-
     if scene.camera is None:
         return []
     changed: list[tuple[str, str, int]] = []
@@ -76,11 +77,66 @@ def update_camera_footprint_mips(scene: Any, depsgraph: Any, *, force: bool = Fa
 
 def reset_footprint_mips() -> list[tuple[str, str, int]]:
     """Every gloss node back to mip 0, as the material was built."""
-    import bpy
-
     global _sized_for
     _sized_for = None
     return select_footprint_mips([m for m in bpy.data.materials if m.library is None], MIP0_SIZE)
+
+
+def _timer() -> None:
+    scene = bpy.context.scene
+    if scene is not None and getattr(scene, SCENE_FOOTPRINT_MIPS_PROP, False):
+        update_camera_footprint_mips(scene, bpy.context.evaluated_depsgraph_get())
+    return None
+
+
+@persistent
+def _depsgraph_post(scene: Any, depsgraph: Any) -> None:
+    # The camera moved, its lens or the frame changed, or materials were rebuilt (at mip 0): size the
+    # mips again once the edits settle, on the main thread
+    if scene.camera is None or not getattr(scene, SCENE_FOOTPRINT_MIPS_PROP, False):
+        return
+    for update in depsgraph.updates:
+        data = update.id
+        if isinstance(data, (bpy.types.Material, bpy.types.Camera, bpy.types.Scene)) or data.original == scene.camera:
+            if bpy.app.timers.is_registered(_timer):
+                bpy.app.timers.unregister(_timer)
+            bpy.app.timers.register(_timer, first_interval=0.3)
+            return
+
+
+@persistent
+def _render_pre(scene: Any, _depsgraph: object = None) -> None:
+    # Only a background render: there no timer runs, and this runs on the main thread. A render from
+    # the UI runs this on its job thread, where the timer above has already sized the mips
+    if bpy.app.background and getattr(scene, SCENE_FOOTPRINT_MIPS_PROP, False):
+        update_camera_footprint_mips(scene, bpy.context.evaluated_depsgraph_get())
+
+
+def option_changed(scene: Any, context: Any) -> None:
+    """The scene option's update: size the mips now, or put every gloss node back at mip 0."""
+    if getattr(scene, SCENE_FOOTPRINT_MIPS_PROP, False):
+        update_camera_footprint_mips(scene, context.evaluated_depsgraph_get(), force=True)
+    else:
+        reset_footprint_mips()
+
+
+def _handlers() -> tuple:
+    return ((bpy.app.handlers.depsgraph_update_post, _depsgraph_post), (bpy.app.handlers.render_pre, _render_pre))
+
+
+def register_handlers() -> None:
+    for handlers, handler in _handlers():
+        for old in [h for h in handlers if getattr(h, "__module__", "") == __name__ and h.__name__ == handler.__name__]:
+            handlers.remove(old)
+        handlers.append(handler)
+
+
+def unregister_handlers() -> None:
+    for handlers, handler in _handlers():
+        if handler in handlers:
+            handlers.remove(handler)
+    if bpy.app.timers.is_registered(_timer):
+        bpy.app.timers.unregister(_timer)
 
 
 def _framing(scene: Any) -> tuple | None:
@@ -96,8 +152,6 @@ def _framing(scene: Any) -> tuple | None:
 
 def _has_unsized_gloss() -> bool:
     """A gloss node with authored mips that was never sized: a material built or rebuilt since."""
-    import bpy
-
     seen: set[int] = set()
     for material in bpy.data.materials:
         if material.library is not None or material.node_tree is None:
