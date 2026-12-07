@@ -6,7 +6,9 @@
 //!   item: head-parser shape + skeleton, pipeline mesh + `.mtl`) and, from
 //!   every worn item's `SCItemClothingParams` on its port, the zones not
 //!   drawn ([`super::clothing::hidden_zones`]: an undersuit covers the
-//!   body; visibility conditions test what is worn on other ports) and the CHF ports hidden with everything under them (a full
+//!   body; visibility conditions test what is worn on other ports, the
+//!   bone-attached props included: a Strata core's backpack mount shows only
+//!   with a Greycat backpack on its `backpack` port) and the CHF ports hidden with everything under them (a full
 //!   helmet hides `Head_ItemPort`: the head itself, its eyes, hair, brows, …).
 //!   The loadout's bone-attached props ([`super::props::Prop`]) are kept as
 //!   resolved for the package writer to place, with the bones they hang on
@@ -120,8 +122,16 @@ impl Outfit {
             .and_then(|b| db.record_by_id(&b.item.record))
             .map(|record| clothing_params(db, record))
             .unwrap_or_default();
+        // Props are tested by the garments' conditions like any worn item;
+        // their own zones (after the garments') are not used.
+        let prop_clothing: Vec<Clothing> = worn
+            .props
+            .iter()
+            .map(|p| db.record_by_id(&p.record).map(|record| clothing_params(db, record)).unwrap_or_default())
+            .collect();
         let mut layers = vec![Worn { port: &root_port, clothing: &body_clothing }];
         layers.extend(garments.iter().map(|(g, ..)| Worn { port: &g.port, clothing: &g.clothing }));
+        layers.extend(worn.props.iter().zip(&prop_clothing).map(|(p, clothing)| Worn { port: &p.port, clothing }));
         let mut hidden = hidden_zones(&layers).into_iter();
         let body_hidden_zones = hidden.next().unwrap_or_default();
         let garments: Vec<GarmentMesh> = garments

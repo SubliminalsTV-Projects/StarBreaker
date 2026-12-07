@@ -239,3 +239,35 @@ fn the_geist_shroud_shows_over_its_core() {
     let alone = hidden_zones(&[Worn { port: "Armor_Helmet", clothing: &helmet }]);
     assert!(alone[0].contains(&shroud), "no torso: the shroud stays hidden");
 }
+
+/// A backpack is a prop on its core's `backpack` port, and the garments'
+/// visibility conditions test it like any worn item: the Strata core's
+/// theta_core_zone and the arms' theta_arms_zone show only with a Greycat
+/// backpack on (4.10.3 SCItemClothingParams), the waist parts with the set.
+#[test]
+fn a_worn_backpack_satisfies_the_garments_conditions() {
+    use starbreaker_3d::character::clothing::zone_hash;
+    use starbreaker_3d::character::outfit::Outfit;
+    use starbreaker_3d::character::wear::dress_entries;
+    let Some(p4k) = p4k() else { return };
+    let dcb = db_bytes(&p4k);
+    let db = Database::from_bytes(&dcb).unwrap();
+    let chf = chf(&p4k, "masculinedefault");
+    let set = ["cds_undersuit_01_01_01", "grin_utility_medium_core_02_02_10", "grin_utility_medium_arms_02_02_10", "grin_utility_medium_legs_02_02_10"];
+    let hidden = |with_backpack: bool| {
+        let mut picked: Vec<String> = set.iter().map(|s| s.to_string()).collect();
+        if with_backpack {
+            picked.push("grin_utility_medium_backpack_02_02_10".into());
+        }
+        let placed = dress_entries(&db, &chf, &[], &picked).unwrap();
+        assert!(placed.unplaced.is_empty(), "{:?}", placed.unplaced);
+        let outfit = Outfit::load(&p4k, &db, &chf, &placed.entries);
+        assert_eq!(outfit.props.len(), usize::from(with_backpack));
+        let zones = |port: &str| outfit.garments.iter().find(|g| g.garment.port == port).unwrap().hidden_zones.clone();
+        let (core, arms) = (zones("Armor_Torso"), zones("Armor_Arms"));
+        assert!(!core.contains(&zone_hash("theta_legs_zone")), "Greycat legs worn: the core's waist part shows");
+        (core.contains(&zone_hash("theta_core_zone")), arms.contains(&zone_hash("theta_arms_zone")))
+    };
+    assert_eq!(hidden(false), (true, true), "no backpack: both mounts hidden");
+    assert_eq!(hidden(true), (false, false), "the microTech backpack shows both");
+}
