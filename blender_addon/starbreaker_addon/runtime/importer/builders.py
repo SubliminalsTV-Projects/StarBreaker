@@ -34,6 +34,7 @@ from .layer_blend_glow import apply_layer_blend_glow
 from .linked_glow import link_instance_glow, takes_linked_glow
 from .layer_blend_decals import apply_layer_blend_decals
 from .layer_blend_wear import WEAR_LABEL, layer_wear_alphas, stacked_wear
+from .glass_pbr import build_glass_pbr_material
 from .layer_blend_cloth import _blend_channels as layer_blend_channels
 
 try:
@@ -773,16 +774,15 @@ class BuildersMixin:
             self._build_hair_cap_material(material, submaterial, plan)
         elif is_hair_fibre(submaterial):
             self._build_hair_fibre_material(material, sidecar, submaterial, plan)
+        elif submaterial.shader_family == "GlassPBR":
+            self._build_glass_material(material, submaterial, palette, plan)
+            surface_mode = SURFACE_SHADER_MODE_GLASS
         else:
             group_contract = None if plan.template_key == "layered_wear" else self._group_contract_for_submaterial(submaterial)
             if plan.template_key == "screen_hud":
                 self._build_screen_material(material, submaterial, palette, plan, ui_image_path)
             elif group_contract is not None and self._build_contract_group_material(material, submaterial, palette, plan, group_contract):
-                if submaterial.shader_family == "GlassPBR":
-                    surface_mode = SURFACE_SHADER_MODE_GLASS
-            elif submaterial.shader_family == "GlassPBR":
-                self._build_glass_material(material, submaterial, palette, plan)
-                surface_mode = SURFACE_SHADER_MODE_GLASS
+                pass
             elif plan.template_key == "effects":
                 self._build_effect_material(material, submaterial, palette, plan)
             else:
@@ -865,113 +865,9 @@ class BuildersMixin:
                     return None
                 data_to.node_groups = [group_contract.name]
             group = bpy.data.node_groups.get(group_contract.name)
-        if group is not None and group_contract.name == "SB_GlassPBR_v1":
-            self._patch_glass_template_lightpath(group)
         if group is not None and group_contract.name == "SB_MeshDecal_v1":
             self._patch_mesh_decal_template_emission(group)
         return group
-
-    def _patch_glass_template_lightpath(self, group: bpy.types.ShaderNodeTree) -> None:
-        """Patch the bundled GlassPBR template to the live validated graph."""
-        if group.get("starbreaker_glass_lightpath_patch_version") == 4:
-            return
-        ddna_group = self._ensure_runtime_ddna_roughness_group()
-        nodes = group.nodes
-        links = group.links
-        group_input = next((n for n in nodes if n.bl_idname == "NodeGroupInput"), None)
-        group_output = next((n for n in nodes if n.bl_idname == "NodeGroupOutput"), None)
-        if group_input is None or group_output is None:
-            return
-        for node in list(nodes):
-            if node not in {group_input, group_output}:
-                nodes.remove(node)
-        group_input.location = (-132.14703369140625, -617.05126953125)
-        group_output.location = (1639.01513671875, -298.6864929199219)
-        shader_input = group_output.inputs.get("Shader") or (group_output.inputs[0] if group_output.inputs else None)
-        if shader_input is None:
-            return
-        mix_legacy = nodes.new("ShaderNodeMixRGB")
-        mix_legacy.name = "Mix (Legacy)"
-        mix_legacy.location = (474.3709716796875, -582.9908447265625)
-        mix_legacy.blend_type = "MULTIPLY"
-        mix_legacy.inputs[0].default_value = 1.0
-
-        normal_map = nodes.new("ShaderNodeNormalMap")
-        normal_map.name = "Normal Map"
-        normal_map.location = (775.9833984375, -803.2053833007812)
-        normal_map.space = "TANGENT"
-        normal_map.inputs["Strength"].default_value = 0.25
-
-        map_range = nodes.new("ShaderNodeMapRange")
-        map_range.name = "Map Range"
-        map_range.location = (790.1220703125, -230.03060913085938)
-        map_range.data_type = "FLOAT"
-        map_range.interpolation_type = "LINEAR"
-        map_range.clamp = True
-        map_range.inputs[1].default_value = 0.0
-        map_range.inputs[2].default_value = 0.8000000715255737
-        map_range.inputs[3].default_value = 0.07000000029802322
-        map_range.inputs[4].default_value = 1.0
-
-        hue_saturation = nodes.new("ShaderNodeHueSaturation")
-        hue_saturation.name = "Hue/Saturation/Value"
-        hue_saturation.location = (777.0719604492188, -579.3798828125)
-        hue_saturation.inputs["Hue"].default_value = 0.57
-        hue_saturation.inputs["Saturation"].default_value = 1.0
-        hue_saturation.inputs["Value"].default_value = 1.0
-        hue_saturation.inputs["Factor"].default_value = 1.0
-
-        principled = nodes.new("ShaderNodeBsdfPrincipled")
-        principled.name = "Principled BSDF.001"
-        principled.location = (1303.1201171875, -303.4607238769531)
-        transmission_socket = _input_socket(principled, "Transmission Weight", "Transmission")
-        if transmission_socket is not None:
-            transmission_socket.default_value = 1.0
-        principled_ior = _input_socket(principled, "IOR")
-        if principled_ior is not None:
-            principled_ior.default_value = 1.05
-
-        maths = nodes.new("ShaderNodeMath")
-        maths.name = "Maths"
-        maths.location = (478.7479553222656, -291.1023254394531)
-        maths.operation = "MULTIPLY"
-        maths.use_clamp = False
-
-        roughness_group = nodes.new("ShaderNodeGroup")
-        roughness_group.name = "StarBreaker Runtime DDNA Roughness"
-        roughness_group.location = (193.330810546875, -532.6305541992188)
-        roughness_group.node_tree = ddna_group
-
-        tint_color_socket = _output_socket(group_input, "TexSlot4_TintColor")
-        palette_glass_socket = _output_socket(group_input, "Palette_Glass")
-        normal_socket = _output_socket(group_input, "TexSlot2_NormalGloss")
-        smoothness_socket = _output_socket(group_input, "TexSlot6_WearGloss")
-        dirt_socket = _output_socket(group_input, "TexSlot11_Dirt")
-        roughness_socket = _output_socket(roughness_group, "Roughness") or roughness_group.outputs[0]
-        shader_output_socket = _output_socket(principled, "BSDF") or principled.outputs[0]
-        if (
-            tint_color_socket is None
-            or palette_glass_socket is None
-            or normal_socket is None
-            or smoothness_socket is None
-            or dirt_socket is None
-        ):
-            return
-
-        links.new(tint_color_socket, mix_legacy.inputs[1])
-        links.new(palette_glass_socket, mix_legacy.inputs[2])
-        links.new(normal_socket, normal_map.inputs["Color"])
-        links.new(_output_socket(mix_legacy, "Color") or mix_legacy.outputs[0], hue_saturation.inputs["Color"])
-        links.new(_output_socket(map_range, "Result") or map_range.outputs[0], _input_socket(principled, "Roughness"))
-        links.new(shader_output_socket, shader_input)
-        links.new(smoothness_socket, _input_socket(roughness_group, "Smoothness") or roughness_group.inputs[0])
-        links.new(roughness_socket, maths.inputs[0])
-        links.new(dirt_socket, maths.inputs[1])
-        links.new(_output_socket(maths, "Value") or maths.outputs[0], map_range.inputs[0])
-        links.new(_output_socket(hue_saturation, "Color") or hue_saturation.outputs[0], _input_socket(principled, "Base Color"))
-        links.new(_output_socket(normal_map, "Normal") or normal_map.outputs[0], _input_socket(principled, "Normal"))
-        group["starbreaker_glass_lightpath_patched"] = 1
-        group["starbreaker_glass_lightpath_patch_version"] = 4
 
     @staticmethod
     def _patch_mesh_decal_template_emission(group: bpy.types.ShaderNodeTree) -> None:
@@ -2804,51 +2700,8 @@ class BuildersMixin:
         palette: PaletteRecord | None,
         plan: Any,
     ) -> None:
-        nodes = material.node_tree.nodes
-        links = material.node_tree.links
-        nodes.clear()
-
-        output = nodes.new("ShaderNodeOutputMaterial")
-        output.location = (620, 0)
-
-        shader_group = nodes.new("ShaderNodeGroup")
-        shader_group.node_tree = self._ensure_runtime_glass_group()
-        _refresh_group_node_sockets(shader_group)
-        shader_group.location = (360, 0)
-        shader_group.label = "StarBreaker Glass"
-        self._set_socket_default(_input_socket(shader_group, "Base Color"), (1.0, 1.0, 1.0, 1.0))
-        self._set_socket_default(_input_socket(shader_group, "Roughness"), 0.08)
-        self._set_socket_default(_input_socket(shader_group, "IOR"), 1.05)
-        self._set_socket_default(_input_socket(shader_group, "Normal Color"), (0.5, 0.5, 1.0, 1.0))
-        self._set_socket_default(_input_socket(shader_group, "Normal Strength"), 0.25)
-        self._set_socket_default(_input_socket(shader_group, "Use Normal"), 0.0)
-
-        textures = representative_textures(submaterial)
-        base_path = textures["base_color"]
-        roughness_path = textures["roughness"] or self._texture_export_path(submaterial, "wear_gloss")
-        normal_path = textures["normal"]
-
-        base_socket = self._color_source_socket(nodes, submaterial, palette, base_path, x=40, y=140)
-        if base_socket is None and palette is not None:
-            base_socket = self._palette_color_socket(nodes, palette, "glass", x=80, y=120)
-        if base_socket is None:
-            base_socket = self._value_color_socket(nodes, (1.0, 1.0, 1.0, 1.0), x=80, y=120)
-        if base_socket is not None:
-            self._link_group_input(links, base_socket, shader_group, "Base Color")
-
-        roughness_node = self._image_node(nodes, roughness_path, x=80, y=-120, is_color=False)
-        if roughness_node is not None:
-            self._link_group_input(links, roughness_node.outputs[0], shader_group, "Roughness")
-
-        normal_node = self._image_node(nodes, normal_path, x=80, y=-280, is_color=False)
-        if normal_node is not None:
-            self._link_group_input(links, normal_node.outputs[0], shader_group, "Normal Color")
-            self._set_socket_default(_input_socket(shader_group, "Use Normal"), 1.0)
-
-        surface = _output_socket(shader_group, "Shader")
-        self._wire_surface_shader_to_output(nodes, links, surface, output, plan, submaterial)
-
-        self._configure_material(material, blend_method=plan.blend_method, shadow_method=plan.shadow_method)
+        """GlassPBR: glassLib ``GlassShared`` and the GlassPBR blend (``glass_pbr``)."""
+        build_glass_pbr_material(self, material, submaterial, palette, plan)
 
     # ------------------------------------------------------------------
     # Option E2-Lite: per-(decal, host-channel) clones so each decal

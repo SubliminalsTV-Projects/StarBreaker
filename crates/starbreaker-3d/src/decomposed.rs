@@ -2143,6 +2143,13 @@ pub(crate) fn write_decomposed_export(
                 insert_binary_file(&mut files, detail_path.to_string(), png);
             }
         }
+        // The thin-film gradient the add-on's GlassPBR samples under %THIN_FILM (GlassShared).
+        let thin_film_path = crate::pipeline::THIN_FILM_EXPORT;
+        if !existing_asset_paths.is_some_and(|paths| paths.contains(&thin_film_path.to_ascii_lowercase())) {
+            if let Some(png) = crate::pipeline::load_thin_film_gradient(p4k) {
+                insert_binary_file(&mut files, thin_film_path.to_string(), png);
+            }
+        }
     }
     log::info!("[timing][decomposed] manifests: {:.2}s", phase_start.elapsed().as_secs_f32());
     log::info!("[timing][decomposed] total: {:.2}s", total_start.elapsed().as_secs_f32());

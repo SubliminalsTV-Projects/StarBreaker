@@ -1143,9 +1143,25 @@ pub(crate) const WEAR_DETAIL_EXPORT: &str = "Engine/EngineAssets/Textures/wearDi
 
 /// The wear/dirt/frost detail map's top mip as a PNG, or `None` when it is absent or unreadable.
 pub(crate) fn load_wear_detail_map(p4k: &MappedP4k) -> Option<Vec<u8>> {
-    let entry = p4k.entry_case_insensitive(WEAR_DETAIL_SOURCE)?;
+    load_engine_texture(p4k, WEAR_DETAIL_SOURCE)
+}
+
+/// p4k path of the thin-film gradient glassLib binds to `thinFilmTex` under `%THIN_FILM`
+/// (`Texture = Engine/EngineAssets/Textures/thinfilm.dds`).
+pub(crate) const THIN_FILM_SOURCE: &str = r"Engine\EngineAssets\Textures\thinfilm.dds";
+/// Export-root path the add-on reads (`glass_pbr.py` `THIN_FILM_EXPORT_PATH`).
+pub(crate) const THIN_FILM_EXPORT: &str = "Engine/EngineAssets/Textures/thinfilm.png";
+
+/// The thin-film gradient's top mip as a PNG, or `None` when it is absent or unreadable.
+pub(crate) fn load_thin_film_gradient(p4k: &MappedP4k) -> Option<Vec<u8>> {
+    load_engine_texture(p4k, THIN_FILM_SOURCE)
+}
+
+/// An engine texture's top mip as a PNG tagged with its colour encoding.
+fn load_engine_texture(p4k: &MappedP4k, source: &str) -> Option<Vec<u8>> {
+    let entry = p4k.entry_case_insensitive(source)?;
     let base_bytes = p4k.read(entry).ok()?;
-    let sibling_reader = P4kSiblingReader { p4k, base_path: WEAR_DETAIL_SOURCE.to_string() };
+    let sibling_reader = P4kSiblingReader { p4k, base_path: source.to_string() };
     let dds = DdsFile::from_split(&base_bytes, &sibling_reader).ok()?;
     let (w, h) = dds.dimensions(0);
     let rgba = dds.decode_rgba(0).ok()?;
@@ -1502,6 +1518,26 @@ mod tests {
             let (min, max) = (*values.iter().min().unwrap(), *values.iter().max().unwrap());
             println!("{}x{} channel {channel}: mean {mean:.3} min {min} max {max}", image.width(), image.height());
             assert!(max > min, "channel {channel} is flat");
+        }
+    }
+
+    /// The thin-film gradient decodes from the game's own p4k: a wide strip whose
+    /// colour varies along u (prints its size and each channel's range).
+    #[test]
+    #[ignore = "needs SC_DATA_P4K"]
+    fn thin_film_gradient_decodes_from_the_p4k() {
+        let Ok(p) = std::env::var("SC_DATA_P4K") else {
+            return;
+        };
+        let p4k = MappedP4k::open(&p).expect("open SC_DATA_P4K");
+        let png = load_thin_film_gradient(&p4k).expect("thinfilm.dds decodes");
+        let image = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert!(image.width() > image.height(), "{}x{}", image.width(), image.height());
+        for channel in 0..3 {
+            let row: Vec<u8> = (0..image.width()).map(|x| image.get_pixel(x, 0)[channel]).collect();
+            let (min, max) = (*row.iter().min().unwrap(), *row.iter().max().unwrap());
+            println!("{}x{} channel {channel}: min {min} max {max}", image.width(), image.height());
+            assert!(max > min, "channel {channel} is flat along u");
         }
     }
 

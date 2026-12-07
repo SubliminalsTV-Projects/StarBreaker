@@ -203,7 +203,6 @@ class OrchestrationMixin:
         self._ensure_runtime_wear_input_group()
         self._ensure_runtime_iridescence_input_group()
         self._ensure_runtime_nodraw_group()
-        self._ensure_runtime_glass_group()
         self._ensure_runtime_screen_group()
         self._ensure_runtime_effect_group()
         self._ensure_runtime_layered_inputs_group()
