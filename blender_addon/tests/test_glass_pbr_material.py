@@ -95,6 +95,7 @@ SCRIPT = textwrap.dedent(
         sidecar = MaterialSidecar.from_file(sidecar_path)
         material = importer.material_for_submaterial("Data/m_glass_test.materials.json", sidecar, sidecar.submaterials[0], palette)
         result["top_level"] = sorted({{n.bl_idname for n in material.node_tree.nodes}})
+        result["wear"] = next(n for n in material.node_tree.nodes if n.label == "StarBreaker GlassPBR").inputs["Wear"].default_value
 
         scene = bpy.context.scene
         for obj in list(scene.objects):
@@ -209,6 +210,9 @@ class GlassPbrMaterialTests(unittest.TestCase):
 
     def test_at_an_angle_the_path_and_fresnel_grow(self) -> None:
         self.assert_pixel(self.result["oblique"], _expected(0.5))
+
+    def test_the_glass_wears_by_the_chosen_amount(self) -> None:
+        self.assertAlmostEqual(self.result["wear"], 0.15, places=5)
 
     def test_a_back_face_is_culled(self) -> None:
         self.assert_pixel(self.result["back_face"], [1.0, 1.0, 1.0])

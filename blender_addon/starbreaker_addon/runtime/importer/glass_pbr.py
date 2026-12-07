@@ -27,8 +27,12 @@ of its own, so its colour takes Schlick's at the view angle; the engine's lights
 vector, which for a mirror-smooth visor is the same angle. The material is single-sided (no two-sided flag),
 so its back faces are culled, as the rasteriser does.
 
-Not ported: wear (``wearSmoothnessTexture`` is TexSlot6, bound per object, and ``wearAmt`` comes from the
-instance's wear), %DIRT, %CONDENSATION, %CRACKS, %DECAL, %EMISSIVE_MAP, %REFRACTION and fog.
+Wear is ``Smoothness *= lerp(1, wearSmoothnessTexture, wearAmt)`` (``LayerAttribs_AddMicroSurface``), but
+``wearSmoothnessTexture`` is TexSlot6, bound per object, and its default is not known, so the decoded
+factor cannot be computed. :data:`GLASS_WEAR` stands in for it: smoothness is scaled by ``1 - GLASS_WEAR``.
+Its 0.15 is a chosen value, not a decoded one.
+
+Not ported: %DIRT, %CONDENSATION, %CRACKS, %DECAL, %EMISSIVE_MAP, %REFRACTION and fog.
 """
 
 from __future__ import annotations
@@ -46,7 +50,10 @@ THIN_FILM_EXPORT_PATH = "Engine/EngineAssets/Textures/thinfilm.png"
 FACING_GROUP = "StarBreaker Runtime GlassPBR Facing"
 FACING_SIGNATURE = "glass_pbr_facing_v1"
 GLASS_GROUP = "StarBreaker Runtime GlassPBR"
-GLASS_SIGNATURE = "glass_pbr_v1"
+GLASS_SIGNATURE = "glass_pbr_v2"
+
+# Smoothness lost to wear on every GlassPBR material: chosen, not decoded (TexSlot6's default is unknown).
+GLASS_WEAR = 0.15
 
 # glassLib defaults for params a material does not author.
 _PARAM_DEFAULTS = {
@@ -156,6 +163,7 @@ def build_glass_pbr_material(importer: Any, material: Any, submaterial: Any, pal
     put(glass, "Transmissive", (*diffuse, 1.0))
     put(glass, "F0", specular[0])
     put(glass, "Smoothness", (float(shininess) if shininess else DEFAULT_SHININESS) / 255.0)
+    put(glass, "Wear", GLASS_WEAR)
     if "USE_TINT_PALETTE" in tokens and palette is not None:
         links.new(importer._palette_color_socket(nodes, palette, "glass", x=350, y=300), _input_socket(glass, "Palette Glass"))
         put(glass, "Glass Tint Strength", _param(submaterial, "glasstintstrength"))
@@ -219,6 +227,7 @@ def _ensure_glass_group(importer: Any) -> Any:
             ("Smoothness", "NodeSocketFloat"),
             ("Gloss", "NodeSocketFloat"),
             ("Use Gloss Map", "NodeSocketFloat"),
+            ("Wear", "NodeSocketFloat"),
             ("Thin Film", "NodeSocketColor"),
             ("Thin Film Strength", "NodeSocketFloat"),
             ("Height", "NodeSocketFloat"),
@@ -249,6 +258,7 @@ def _ensure_glass_group(importer: Any) -> Any:
     # smoothness = MatSpecColor.a * gloss; the gloss map holds sqrt(1 - gloss)
     gloss_map = g.math("SUBTRACT", 1.0, g.math("MULTIPLY", inp("Gloss"), inp("Gloss")))
     smoothness = g.math("MULTIPLY", inp("Smoothness"), g.lerp(1.0, gloss_map, inp("Use Gloss Map")), clamp=True)
+    smoothness = g.math("MULTIPLY", smoothness, g.math("SUBTRACT", 1.0, inp("Wear")), clamp=True)
     roughness = g.math("SUBTRACT", 1.0, smoothness, clamp=True)  # GGX alpha (1 - s)^2; Blender squares roughness
 
     root = g.math("SQRT", inp("F0"))
