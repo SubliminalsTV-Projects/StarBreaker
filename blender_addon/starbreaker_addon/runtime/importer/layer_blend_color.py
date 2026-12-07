@@ -84,7 +84,7 @@ def _layer_color(importer, nodes, layer, palette, row, hal_shift=None):
                 nodes, palette, layer.palette_channel.name, x=-1600, y=row - 110)
     image = importer._image_node(nodes, layer.diffuse_export_path, x=-1400, y=row, is_color=True)
     if image is not None:
-        importer._apply_uv_tiling(nodes, image.id_data.links, image,
+        image = importer._apply_uv_tiling(nodes, image.id_data.links, image,
             layer.uv_tiling if layer.uv_tiling is not None else 1.0, x=-1800, y=row)
         color = _color_mix(nodes, 1.0, color, image.outputs[0], multiply=True)
     reflectance = specular if palette_specular is None else palette_specular
@@ -149,11 +149,11 @@ def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_alphas, 
         image = importer._image_node(nodes, mask.export_path, x=-1800, y=-500, is_color=False)
         if image is None:
             return False
+        image = importer._apply_uv_tiling(nodes, image.id_data.links, image,
+            float(submaterial.public_params.get("BlendMapTiling", 1.0)), x=-2000, y=-500)
         separate = nodes.new("ShaderNodeSeparateColor")
         separate.mode = "RGB"
         separate.id_data.links.new(image.outputs[0], separate.inputs[0])
-        importer._apply_uv_tiling(nodes, separate.id_data.links, image,
-            float(submaterial.public_params.get("BlendMapTiling", 1.0)), x=-2000, y=-500)
         albedo, reflectance = _blend_layers(importer, nodes, base_layers, separate.outputs, palette, -2200, hal_shift,
             wear_layers, alphas)
     for name, value in (("Base Color", albedo), ("Metallic", 0.0), ("F0", reflectance), ("Use F0", 1.0)):

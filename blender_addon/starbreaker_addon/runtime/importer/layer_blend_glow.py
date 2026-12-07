@@ -43,7 +43,7 @@ def _first_layer_alpha(importer: Any, nodes: Any, submaterial: Any) -> Any:
     image = importer._image_node(nodes, mask.export_path, x=-1800, y=-4300, is_color=False) if mask else None
     if image is None:
         return None
-    importer._apply_uv_tiling(nodes, nodes.id_data.links, image,
+    image = importer._apply_uv_tiling(nodes, nodes.id_data.links, image,
         float(submaterial.public_params.get("BlendMapTiling", 1.0)), x=-2000, y=-4300)
     separate = nodes.new("ShaderNodeSeparateColor")
     separate.mode = "RGB"

@@ -175,7 +175,7 @@ class LayersMixin:
             y=y,
             is_color=True,
         )
-        self._apply_uv_tiling(nodes, links, base_node, uv_tile, x=x - 320, y=y)
+        base_node = self._apply_uv_tiling(nodes, links, base_node, uv_tile, x=x - 320, y=y)
         detail_ref = _layer_texture_reference(layer, slots=detail_slots)
         detail_channels = self._detail_texture_channels(
             nodes,
@@ -194,7 +194,7 @@ class LayersMixin:
             y=y - 560,
             is_color=False,
         )
-        self._apply_uv_tiling(nodes, links, normal_node, uv_tile, x=x - 320, y=y - 560)
+        normal_node = self._apply_uv_tiling(nodes, links, normal_node, uv_tile, x=x - 320, y=y - 560)
         roughness = self._roughness_socket_for_layer_surface(
             nodes, normal_ref, x=x + 180, y=y - 560
         )
@@ -435,7 +435,7 @@ class LayersMixin:
         if image_node is None:
             return None
         links = image_node.id_data.links
-        self._apply_uv_tiling(nodes, links, image_node, uv_tiling, x=x - 320, y=y)
+        image_node = self._apply_uv_tiling(nodes, links, image_node, uv_tiling, x=x - 320, y=y)
         group_node = nodes.new("ShaderNodeGroup")
         group_node.location = (x + 180, y)
         group_node.node_tree = self._ensure_runtime_channel_split_group()
@@ -629,7 +629,7 @@ class LayersMixin:
         blend_node = self._image_node(nodes, params.blend_map_path, x=x - 220, y=y, is_color=False)
         if blend_node is None:
             return None
-        self._apply_uv_tiling(nodes, links, blend_node, params.tiling, x=x - 540, y=y)
+        blend_node = self._apply_uv_tiling(nodes, links, blend_node, params.tiling, x=x - 540, y=y)
 
         group_node = nodes.new("ShaderNodeGroup")
         group_node.node_tree = self._ensure_runtime_wear_input_group()

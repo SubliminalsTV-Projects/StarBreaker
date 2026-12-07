@@ -437,6 +437,17 @@ def _illum_submaterial_is_local_opacity_decal(submaterial: SubmaterialRecord) ->
     return _illum_payload_is_local_opacity_decal(payload)
 
 
+def _node_uv_tiling(image_node: Any) -> float | None:
+    """The UV tiling an image node samples at: 1.0 with unlinked UVs, the Mapping
+    scale ``_apply_uv_tiling`` linked, ``None`` for any other UV source."""
+    vector_input = image_node.inputs.get("Vector")
+    if vector_input is None or not vector_input.is_linked:
+        return 1.0
+    source = vector_input.links[0].from_node
+    scale = source.inputs.get("Scale") if source.bl_idname == "ShaderNodeMapping" else None
+    return float(scale.default_value[0]) if scale is not None else None
+
+
 class BuildersMixin:
     def _apply_uv_tiling(
         self,
@@ -447,17 +458,39 @@ class BuildersMixin:
         *,
         x: int,
         y: int,
-    ) -> None:
+    ) -> bpy.types.ShaderNodeTexImage | None:
         """Phase 8: inject a Mapping + TexCoord pair before ``image_node`` to
-        scale UVs by ``tile``. No-op when ``image_node`` is missing or the
-        tiling factor is effectively 1.0. ``ShaderNodeMapping`` and
-        ``ShaderNodeTexCoord`` are explicitly allowed at the top level by
+        scale UVs by ``tile``, and return the node to sample. ``ShaderNodeMapping``
+        and ``ShaderNodeTexCoord`` are explicitly allowed at the top level by
         ``validators.MATERIAL_TOP_LEVEL_ALLOWED_BL_IDNAMES``.
+
+        ``_image_node`` reuses a node that samples the same image, but each layer
+        keeps its own tiling (core_hardsurface BaseLayer3 and BaseLayer4 both read
+        polished_surface_02, at 10 and 15). When ``image_node`` already samples for
+        another socket (its UVs or outputs are linked) at another tiling, the
+        caller gets a new node on the same image instead. A tiling of effectively
+        1.0 (or none) adds no Mapping.
         """
         if image_node is None:
-            return
+            return None
         if tile <= 0.0 or abs(tile - 1.0) < 1e-4:
-            return
+            tile = 1.0
+        current = _node_uv_tiling(image_node)
+        if current is not None and abs(current - tile) < 1e-4:
+            return image_node
+        vector_input = image_node.inputs.get("Vector")
+        in_use = (vector_input is not None and vector_input.is_linked) or any(
+            output.is_linked for output in image_node.outputs
+        )
+        if in_use:
+            shared = image_node
+            image_node = nodes.new("ShaderNodeTexImage")
+            image_node.location = (shared.location[0], shared.location[1] - 40)
+            image_node.image = shared.image
+            for setting in ("interpolation", "extension", "projection"):
+                setattr(image_node, setting, getattr(shared, setting))
+        if tile == 1.0:
+            return image_node
         tex_coord = nodes.new("ShaderNodeTexCoord")
         tex_coord.location = (x - 220, y)
         mapping = nodes.new("ShaderNodeMapping")
@@ -470,6 +503,7 @@ class BuildersMixin:
         vector_input = image_node.inputs.get("Vector")
         if vector_input is not None:
             links.new(mapping.outputs["Vector"], vector_input)
+        return image_node
 
     def _sweep_unreachable_nodes(self, material: bpy.types.Material) -> None:
         """Remove nodes that cannot be reached by walking backwards from the
@@ -1668,9 +1702,9 @@ class BuildersMixin:
         # Both are no-ops when the corresponding public param is absent or
         # equal to 1.0.
         macro_tiling = _float_public_param(submaterial, "MacroTiling", "MacroNormalTiling") or 1.0
-        self._apply_uv_tiling(nodes, links, macro_normal_node, macro_tiling, x=-1040, y=-420)
+        macro_normal_node = self._apply_uv_tiling(nodes, links, macro_normal_node, macro_tiling, x=-1040, y=-420)
         emissive_tiling = _float_public_param(submaterial, "EmissiveTiling") or 1.0
-        self._apply_uv_tiling(nodes, links, emissive_node, emissive_tiling, x=-1040, y=-1020)
+        emissive_node = self._apply_uv_tiling(nodes, links, emissive_node, emissive_tiling, x=-1040, y=-1020)
 
         shader_group = nodes.new("ShaderNodeGroup")
         shader_group.node_tree = self._ensure_runtime_hard_surface_group()
@@ -2399,7 +2433,7 @@ class BuildersMixin:
                  if layer.diffuse_export_path == base_color_texture), None
             )
             if image_source_layer is not None:
-                self._apply_uv_tiling(
+                base_image_node = self._apply_uv_tiling(
                     nodes, links, base_image_node,
                     image_source_layer.uv_tiling if image_source_layer.uv_tiling is not None else 1.0,
                     x=-700, y=220,
@@ -2454,7 +2488,7 @@ class BuildersMixin:
                     is_color=True,
                 )
                 if fallback_image_node is not None:
-                    self._apply_uv_tiling(
+                    fallback_image_node = self._apply_uv_tiling(
                         nodes, links, fallback_image_node,
                         image_source_layer.uv_tiling if image_source_layer.uv_tiling is not None else 1.0,
                         x=-700, y=220,
@@ -2486,7 +2520,7 @@ class BuildersMixin:
                     nodes, wear_layer.diffuse_export_path, x=-280, y=-140, is_color=True
                 )
                 if layer_image_node is not None:
-                    self._apply_uv_tiling(
+                    layer_image_node = self._apply_uv_tiling(
                         nodes, links, layer_image_node,
                         wear_layer.uv_tiling if wear_layer.uv_tiling is not None else 1.0,
                         x=-700, y=-140,

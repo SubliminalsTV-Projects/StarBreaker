@@ -84,8 +84,8 @@ class Importer:
     def _image_node(self, nodes, path, **kwargs):
         return SimpleNamespace(outputs=[Socket(value=nodes.mask)]) if path else None
 
-    def _apply_uv_tiling(self, *args, **kwargs):
-        pass
+    def _apply_uv_tiling(self, nodes, links, image, *args, **kwargs):
+        return image
 
     def _layered_wear_factor_socket(self, nodes, links, submaterial, **kwargs):
         self.wear_calls.append((kwargs["falloff"], kwargs["remap_start"]))

@@ -39,7 +39,7 @@ def _layer_smoothness(importer, nodes, layer, row):
     image = importer._image_node(nodes, path, x=-1100, y=row, is_color=False)
     smoothness = 1.0
     if image is not None:
-        importer._apply_uv_tiling(nodes, image.id_data.links,
+        image = importer._apply_uv_tiling(nodes, image.id_data.links,
             image, layer.uv_tiling if layer.uv_tiling is not None else 1.0, x=-1300, y=row)
         if is_smoothness:
             smoothness = image.outputs[1]
@@ -160,11 +160,11 @@ def build_layer_blend_roughness(importer, nodes, submaterial, wear_alphas=None):
     image = importer._image_node(nodes, mask.export_path, x=-1500, y=-500, is_color=False)
     if image is None:
         return None
+    image = importer._apply_uv_tiling(nodes, image.id_data.links, image,
+        float(submaterial.public_params.get("BlendMapTiling", 1.0)), x=-1700, y=-500)
     separate = nodes.new("ShaderNodeSeparateColor")
     separate.mode = "RGB"
     separate.id_data.links.new(image.outputs[0], separate.inputs[0])
-    importer._apply_uv_tiling(nodes, separate.id_data.links, image,
-        float(submaterial.public_params.get("BlendMapTiling", 1.0)), x=-1700, y=-500)
     shared = _shared_smoothness(importer, nodes, submaterial)
     if wear_alphas is not None:
         return _blend(importer, nodes, base_layers, separate.outputs, -1000, shared, wear_layers, wear_alphas), None

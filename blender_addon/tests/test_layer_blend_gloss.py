@@ -69,6 +69,7 @@ class Importer:
 
     def _apply_uv_tiling(self, nodes, links, image, scale, **kwargs):
         self.tilings.append(scale)
+        return image
 
     def _invert_value_socket(self, nodes, source, **kwargs):
         invert = nodes.new("ShaderNodeMath")

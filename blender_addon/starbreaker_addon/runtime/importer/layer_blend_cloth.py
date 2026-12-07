@@ -63,7 +63,7 @@ def _blend_channels(importer: Any, nodes: Any, submaterial: Any, label: str) -> 
     image = importer._image_node(nodes, mask.export_path, x=-1500, y=-2300, is_color=False)
     if image is None:
         return None
-    importer._apply_uv_tiling(nodes, nodes.id_data.links, image,
+    image = importer._apply_uv_tiling(nodes, nodes.id_data.links, image,
         float(submaterial.public_params.get("BlendMapTiling", 1.0)), x=-1700, y=-2300)
     separate = nodes.new("ShaderNodeSeparateColor")
     separate.mode = "RGB"

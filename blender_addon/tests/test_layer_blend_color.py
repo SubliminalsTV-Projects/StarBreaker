@@ -23,7 +23,7 @@ class LayerBlendColorTests(unittest.TestCase):
         image = SimpleNamespace(outputs=[object()], id_data=SimpleNamespace(links=links))
         separate = SimpleNamespace(inputs=[object()], outputs=[object()] * 3, id_data=image.id_data)
         nodes = SimpleNamespace(new=lambda kind: separate)
-        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: image, _apply_uv_tiling=lambda *args, **kwargs: None)
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: image, _apply_uv_tiling=lambda nodes, links, image, *args, **kwargs: image)
         record = SimpleNamespace(shader_family="LayerBlend_V2", layer_manifest=layers,
             texture_slots=[SimpleNamespace(role="blend_mask", export_path="mask")], public_params={})
         surface = self._surface(image.id_data)
@@ -46,7 +46,7 @@ class LayerBlendColorTests(unittest.TestCase):
         image = SimpleNamespace(outputs=[Socket()], id_data=SimpleNamespace(links=links))
         separate = SimpleNamespace(inputs=[Socket()], outputs=[Socket()] * 3, id_data=image.id_data)
         nodes = SimpleNamespace(new=lambda kind: separate)
-        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: image, _apply_uv_tiling=lambda *args, **kwargs: None)
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: image, _apply_uv_tiling=lambda nodes, links, image, *args, **kwargs: image)
         record = SimpleNamespace(shader_family="LayerBlend_V2", layer_manifest=[SimpleNamespace(name="BaseLayer4")],
             texture_slots=[SimpleNamespace(role="blend_mask", export_path="mask")], public_params={})
         surface = self._surface(image.id_data)
