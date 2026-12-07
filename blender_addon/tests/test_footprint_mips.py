@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,16 +24,23 @@ class Inputs(dict):
 
 
 class Node(dict):
-    def __init__(self, image, tiling=None):
+    def __init__(self, image, tiling=None, uv_from=None):
         super().__init__()
         self.bl_idname = "ShaderNodeTexImage"
+        self.name = "Image Texture"
         self.image = image
-        vector = SimpleNamespace(is_linked=tiling is not None, links=[])
+        vector = SimpleNamespace(is_linked=tiling is not None or uv_from is not None, links=[])
         if tiling is not None:
             mapping = SimpleNamespace(bl_idname="ShaderNodeMapping",
                                       inputs=Inputs(Scale=SimpleNamespace(default_value=(tiling, tiling, 1.0))))
             vector.links = [SimpleNamespace(from_node=mapping)]
+        elif uv_from is not None:
+            vector.links = [SimpleNamespace(from_node=SimpleNamespace(bl_idname=uv_from))]
         self.inputs = Inputs(Vector=vector)
+
+
+def group(*nodes):
+    return SimpleNamespace(bl_idname="ShaderNodeGroup", node_tree=SimpleNamespace(nodes=list(nodes)))
 
 
 def image(path, width):
@@ -91,6 +100,36 @@ class FootprintMipTests(unittest.TestCase):
         node = Node(diffuse, tiling=60.0)
         self.assertEqual(module.select_footprint_mips([self.material(node)], 2048, load_image=self.load), [])
         self.assertIs(node.image, diffuse)
+
+    def test_gloss_inside_a_node_group_is_selected(self):
+        node = Node(image(self.nylon[0], 512), tiling=60.0)
+        changed = module.select_footprint_mips([self.material(group(node))], 2048, load_image=self.load)
+        self.assertEqual(changed, [("core_fabric_m", "nylon_01_ddna_roughness_TEX4.png", 4)])
+        self.assertEqual(node.image.filepath, self.nylon[4])
+
+    def test_nested_groups_are_walked(self):
+        node = Node(image(self.nylon[0], 512), tiling=60.0)
+        module.select_footprint_mips([self.material(group(group(node)))], 2048, load_image=self.load)
+        self.assertEqual(node.image.filepath, self.nylon[4])
+
+    def test_a_group_shared_by_two_materials_counts_once(self):
+        node = Node(image(self.nylon[0], 512), tiling=60.0)
+        shared = group(node)
+        materials = [self.material(shared), SimpleNamespace(name="arms_fabric_m",
+                                                            node_tree=SimpleNamespace(nodes=[shared]))]
+        changed = module.select_footprint_mips(materials, 2048, load_image=self.load)
+        self.assertEqual(changed, [("core_fabric_m", "nylon_01_ddna_roughness_TEX4.png", 4)])
+
+    def test_uv_from_a_group_input_is_left_at_mip_0_with_a_warning(self):
+        # Inside a group the tiling can come from outside it: unknown here, so no mip is guessed.
+        original = image(self.nylon[0], 512)
+        node = Node(original, uv_from="NodeGroupInput")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            changed = module.select_footprint_mips([self.material(group(node))], 2048, load_image=self.load)
+        self.assertEqual(changed, [("core_fabric_m", "nylon_01_ddna_roughness_TEX0.png", 0)])
+        self.assertIs(node.image, original)
+        self.assertIn("tiling unknown", out.getvalue())
 
     def test_footprint_mip(self):
         self.assertEqual(module.footprint_mip(1.0, 2048, 2048), 0)

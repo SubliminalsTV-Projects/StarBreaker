@@ -11,6 +11,10 @@ The exporter writes the authored chain beside the exported level as ``..._ddna_r
 gloss image node at the level its footprint selects, the nearest level to ``log2(footprint)`` (the GPU
 blends the two around it). Call it once before baking, with the bake's texture size. It keeps each node's
 original image path, so calling it again with another size starts from mip 0.
+
+Gloss nodes inside node groups are re-pointed too, each group once however many materials use it. A
+gloss node whose UV comes from anything but a Mapping node or nothing (a Group Input, say) has a tiling
+this module cannot read: it is left at mip 0 with a printed warning, never guessed.
 """
 
 from __future__ import annotations
@@ -50,14 +54,17 @@ def gloss_mip_chain(path: str) -> list[str]:
         level += 1
 
 
-def node_uv_tiling(node: Any) -> float:
-    """The UV scale a Mapping node feeds into this image node (``_apply_uv_tiling``), else 1."""
+def node_uv_tiling(node: Any) -> float | None:
+    """The UV scale a Mapping node feeds into this image node (``_apply_uv_tiling``); 1 if unlinked.
+
+    None when the UV comes from any other node, whose tiling this cannot read.
+    """
     vector = node.inputs.get("Vector") if hasattr(node.inputs, "get") else None
     if vector is None or not vector.is_linked:
         return 1.0
     source = vector.links[0].from_node
     if getattr(source, "bl_idname", "") != "ShaderNodeMapping":
-        return 1.0
+        return None
     scale = source.inputs.get("Scale")
     return float(scale.default_value[0]) if scale is not None else 1.0
 
@@ -76,20 +83,26 @@ def select_footprint_mips(
             return bpy.data.images.load(path, check_existing=True)
 
     changed: list[tuple[str, str, int]] = []
+    seen_groups: set[int] = set()
     for material in materials:
         tree = getattr(material, "node_tree", None)
         if tree is None:
             continue
-        for node in tree.nodes:
-            if getattr(node, "bl_idname", "") != "ShaderNodeTexImage" or getattr(node, "image", None) is None:
-                continue
+        for node in _image_nodes(tree, seen_groups):
             mip0 = node.get(PROP_MIP0_PATH) or _image_path(node.image)
             chain = gloss_mip_chain(mip0)
             if len(chain) < 2:
                 continue
             node[PROP_MIP0_PATH] = mip0
+            tiling = node_uv_tiling(node)
+            if tiling is None:
+                print(
+                    f"StarBreaker: footprint mips: {material.name} / {node.name}: gloss UV is not a Mapping node, "
+                    f"tiling unknown, left at mip 0"
+                )
+                tiling = 1.0
             width = int(load_image(mip0).size[0])
-            level = min(footprint_mip(node_uv_tiling(node), width, bake_size), len(chain) - 1)
+            level = min(footprint_mip(tiling, width, bake_size), len(chain) - 1)
             if _image_path(node.image) != chain[level]:
                 colorspace = node.image.colorspace_settings.name
                 image = load_image(chain[level])
@@ -97,6 +110,19 @@ def select_footprint_mips(
                 node.image = image
             changed.append((material.name, Path(chain[level]).name, level))
     return changed
+
+
+def _image_nodes(tree: Any, seen_groups: set[int]) -> Iterable[Any]:
+    """Every image node with an image in ``tree`` and the node groups under it, each group once."""
+    for node in tree.nodes:
+        kind = getattr(node, "bl_idname", "")
+        if kind == "ShaderNodeTexImage" and getattr(node, "image", None) is not None:
+            yield node
+        elif kind == "ShaderNodeGroup" and getattr(node, "node_tree", None) is not None:
+            if id(node.node_tree) in seen_groups:
+                continue
+            seen_groups.add(id(node.node_tree))
+            yield from _image_nodes(node.node_tree, seen_groups)
 
 
 def _image_path(image: Any) -> str:
