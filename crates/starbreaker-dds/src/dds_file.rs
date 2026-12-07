@@ -232,20 +232,38 @@ impl DdsFile {
                 mip_data.push(sib.clone());
             }
 
-            let mut offset = 0;
-            for &per_face_size in mip_sizes.iter().skip(num_sibling_mips) {
-                let total_size = per_face_size * faces;
-                if offset + total_size > small_mip_bytes.len() {
-                    // Try without face multiplier as fallback
-                    if offset + per_face_size <= small_mip_bytes.len() {
-                        mip_data.push(small_mip_bytes[offset..offset + per_face_size].to_vec());
-                        offset += per_face_size;
-                    } else {
-                        break;
+            // The base file holds the remaining mips face after face (face 0's
+            // tail mips, then face 1's, ...), as a standard DDS cube does.
+            // Regroup them per mip, all faces concatenated, like the siblings.
+            let tail_sizes: Vec<usize> = mip_sizes.iter().skip(num_sibling_mips).copied().collect();
+            let face_tail_size: usize = tail_sizes.iter().sum();
+            if face_tail_size * faces <= small_mip_bytes.len() {
+                let mut mip_offset = 0;
+                for &size in &tail_sizes {
+                    let mut mip = Vec::with_capacity(size * faces);
+                    for face in 0..faces {
+                        let start = face * face_tail_size + mip_offset;
+                        mip.extend_from_slice(&small_mip_bytes[start..start + size]);
                     }
-                } else {
-                    mip_data.push(small_mip_bytes[offset..offset + total_size].to_vec());
-                    offset += total_size;
+                    mip_data.push(mip);
+                    mip_offset += size;
+                }
+            } else {
+                let mut offset = 0;
+                for &per_face_size in &tail_sizes {
+                    let total_size = per_face_size * faces;
+                    if offset + total_size > small_mip_bytes.len() {
+                        // Try without face multiplier as fallback
+                        if offset + per_face_size <= small_mip_bytes.len() {
+                            mip_data.push(small_mip_bytes[offset..offset + per_face_size].to_vec());
+                            offset += per_face_size;
+                        } else {
+                            break;
+                        }
+                    } else {
+                        mip_data.push(small_mip_bytes[offset..offset + total_size].to_vec());
+                        offset += total_size;
+                    }
                 }
             }
         }
