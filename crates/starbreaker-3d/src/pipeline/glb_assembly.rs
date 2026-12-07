@@ -571,6 +571,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             material_mode: opts.material_mode,
             preserve_textureless_decal_primitives: false,
             preserve_material_slots: false,
+            material_slot_source_indices: Vec::new(),
             metadata: crate::gltf::GlbMetadata {
                 entity_name: Some(resolved.entity_name.clone()),
                 geometry_path: Some(geometry_path.clone()),

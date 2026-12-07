@@ -77,6 +77,7 @@ fn opts(material_mode: crate::pipeline::MaterialMode) -> GlbOptions {
         material_mode,
         preserve_textureless_decal_primitives: false,
         preserve_material_slots: false,
+        material_slot_source_indices: Vec::new(),
         metadata: GlbMetadata {
             entity_name: None,
             geometry_path: None,

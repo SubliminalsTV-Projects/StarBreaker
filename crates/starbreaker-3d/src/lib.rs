@@ -413,6 +413,7 @@ pub fn skin_to_glb(data: &[u8], metadata: Option<&[u8]>) -> Result<Vec<u8>, Erro
             material_mode: pipeline::MaterialMode::None,
             preserve_textureless_decal_primitives: false,
             preserve_material_slots: false,
+            material_slot_source_indices: Vec::new(),
             metadata: gltf::GlbMetadata {
                 entity_name: None,
                 geometry_path: None,

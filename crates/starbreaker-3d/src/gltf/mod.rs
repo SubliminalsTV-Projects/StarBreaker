@@ -64,6 +64,8 @@ pub struct GlbOptions {
     pub preserve_textureless_decal_primitives: bool,
     /// Preserve sidecar slots for a decomposed mesh; independent of metadata labels.
     pub preserve_material_slots: bool,
+    /// Each preserved slot's index in its .mtl, as the sidecar records it; empty means the slot position.
+    pub material_slot_source_indices: Vec<u32>,
     pub metadata: GlbMetadata,
     pub fallback_palette: Option<crate::mtl::TintPalette>,
 }
@@ -179,6 +181,7 @@ pub fn write_glb_with_progress(
 ) -> Result<Vec<u8>, Error> {
     let mut builder = GlbBuilder::new();
     builder.preserve_material_slots = opts.preserve_material_slots;
+    builder.material_slot_source_indices = opts.material_slot_source_indices.clone();
     // The root's instance name; decomposed GLBs are shared assets and carry
     // no instance metadata.
     let root_name = opts.metadata.entity_name.clone().filter(|_| opts.metadata.export_options.kind != "Decomposed");
@@ -404,6 +407,7 @@ mod tests {
             material_mode: crate::pipeline::MaterialMode::None,
             preserve_textureless_decal_primitives: false,
             preserve_material_slots: false,
+            material_slot_source_indices: Vec::new(),
             metadata: GlbMetadata {
                 entity_name: None,
                 geometry_path: None,
@@ -1120,6 +1124,40 @@ mod tests {
         }
         assert_eq!(doc["meshes"][0]["primitives"].as_array().unwrap().len(), 1);
         assert_eq!(doc["meshes"][0]["primitives"][0]["material"], 3);
+    }
+
+    #[test]
+    fn decomposed_glb_slots_carry_their_mtl_index() {
+        // The sidecar skips hidden submaterials, so slot positions and .mtl
+        // indices differ; each slot must report the index the sidecar records.
+        let mut mesh = triangle_mesh();
+        mesh.submeshes[0].material_id = 4;
+        mesh.submeshes[0].source_material_id = Some(8);
+        let mut materials = shared_material_file();
+        let template = materials.materials[0].clone();
+        materials.materials = (0..5).map(|i| {
+            let mut material = template.clone();
+            material.name = format!("slot_{i}");
+            material
+        }).collect();
+        let mut opts = default_opts();
+        opts.material_mode = crate::pipeline::MaterialMode::Colors;
+        opts.preserve_material_slots = true;
+        opts.material_slot_source_indices = vec![3, 4, 5, 6, 8];
+        let bytes = write_glb(
+            GlbInput { root_mesh: Some(mesh), root_materials: Some(materials),
+                root_textures: None, root_nmc: None, root_palette: None,
+                skeleton_bones: Vec::new(), children: Vec::new(),
+                interiors: crate::pipeline::LoadedInteriors::default(), animations: Vec::new() },
+            &mut GlbLoaders { load_textures: &mut |_, _| None, load_interior_mesh: &mut |_| None },
+            &opts,
+        ).unwrap();
+        let doc = glb_json(&bytes);
+        let indices: Vec<_> = doc["materials"].as_array().unwrap().iter()
+            .map(|m| m["extras"]["semantic"]["material_set_identity"]["submaterial_index"].clone())
+            .collect();
+        assert_eq!(indices, [3, 4, 5, 6, 8].map(serde_json::Value::from));
+        assert_eq!(doc["meshes"][0]["primitives"][0]["material"], 4);
     }
 
     #[test]

@@ -489,6 +489,7 @@ pub fn socpaks_to_glb(
             material_mode: opts.material_mode,
             preserve_textureless_decal_primitives: false,
             preserve_material_slots: false,
+            material_slot_source_indices: Vec::new(),
             metadata: crate::gltf::GlbMetadata {
                 entity_name: None,
                 geometry_path: None,

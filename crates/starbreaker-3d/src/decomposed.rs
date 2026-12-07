@@ -2468,7 +2468,8 @@ fn write_mesh_asset(
     // the Blend format keeps the placeholder that blend assembly fills later.
     let bytes = if format == ExportFormat::Glb {
         // The shared sidecar contains all visible source slots, while the mesh
-        // view compacts its used slots. Restore sidecar indices for GLB output.
+        // view compacts its used slots. Point each submesh at its sidecar slot
+        // and keep its .mtl index, which is the sidecar's `index`.
         let mut mesh = mesh.clone();
         if materials.is_some() {
             for submesh in &mut mesh.submeshes {
@@ -2476,7 +2477,7 @@ fn write_mesh_asset(
                 let slot = sidecar_original_indices.iter().position(|&i| i == source)
                     .ok_or_else(|| Error::Other(format!("mesh material {source} missing from sidecar for {geometry_path}")))?;
                 submesh.material_id = slot as u32;
-                submesh.source_material_id = Some(slot as u32);
+                submesh.source_material_id = Some(source);
             }
         }
         crate::gltf::write_glb(
@@ -2499,6 +2500,7 @@ fn write_mesh_asset(
                 material_mode: crate::pipeline::MaterialMode::Colors,
                 preserve_textureless_decal_primitives: true,
                 preserve_material_slots: true,
+                material_slot_source_indices: sidecar_original_indices.to_vec(),
                 metadata: crate::gltf::GlbMetadata {
                     entity_name: None,
                     geometry_path: Some(geometry_path.to_string()),

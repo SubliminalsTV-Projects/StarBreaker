@@ -155,6 +155,8 @@ pub(crate) struct GlbBuilder {
     pub materials_json: Vec<json::Material>,
     /// Decomposed GLBs preserve sidecar slot order, including unused gaps.
     pub preserve_material_slots: bool,
+    /// The .mtl index of each preserved slot (see `GlbOptions`).
+    pub material_slot_source_indices: Vec<u32>,
     pub images_json: Vec<json::Image>,
     pub textures_json: Vec<json::Texture>,
     pub samplers_json: Vec<json::texture::Sampler>,
@@ -231,6 +233,7 @@ impl GlbBuilder {
             accessors: Vec::new(),
             materials_json: Vec::new(),
             preserve_material_slots: false,
+            material_slot_source_indices: Vec::new(),
             images_json: Vec::new(),
             textures_json: Vec::new(),
             samplers_json: Vec::new(),
@@ -1439,6 +1442,7 @@ impl GlbBuilder {
         // Build materials with dedup
         let submesh_mat_indices = build_materials(
             self.preserve_material_slots,
+            &self.material_slot_source_indices,
             &mesh.submeshes,
             materials,
             palette,
@@ -2612,6 +2616,7 @@ fn material_uses_texture_transform(material: &json::Material) -> bool {
 /// Build deduplicated glTF materials for a set of submeshes.
 fn build_materials(
     preserve_slots: bool,
+    slot_source_indices: &[u32],
     submeshes: &[SubMesh],
     materials: Option<&crate::mtl::MtlFile>,
     palette: Option<&crate::mtl::TintPalette>,
@@ -2633,7 +2638,7 @@ fn build_materials(
             let slot_count = submeshes.iter().map(|s| s.material_id as usize + 1).max().unwrap_or(0);
             let slots: Vec<_> = materials.materials.iter().take(slot_count).enumerate().map(|(i, material)| SubMesh {
                 material_id: i as u32,
-                source_material_id: Some(i as u32),
+                source_material_id: Some(slot_source_indices.get(i).copied().unwrap_or(i as u32)),
                 material_name: Some(material.name.clone()),
                 first_index: 0, num_indices: 0, first_vertex: 0, num_vertices: 0,
                 node_parent_index: 0,
