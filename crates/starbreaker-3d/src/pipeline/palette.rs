@@ -601,6 +601,46 @@ fn query_tint_from_path(
     })
 }
 
+/// Split a socpak tint-palette path into the record path and its slot remap.
+///
+/// Object containers name a palette as `.../arccorp_area_18_hospital_black_blue<122>`.
+/// The suffix is three digits from 1 to 3; all 26 combinations other than
+/// `<123>` occur in 4.10.3 and `<123>` never does, so it is read as a remap that is
+/// left out when it is the identity (INFERRED from the data, not from engine code):
+/// digit *n* names the palette entry that slot *n* (primary, secondary, tertiary)
+/// takes. Repeats such as `<222>` only make sense read this way round.
+pub(crate) fn split_palette_slot_remap(palette_path: &str) -> (&str, Option<[u8; 3]>) {
+    let Some(stem) = palette_path.strip_suffix('>') else {
+        return (palette_path, None);
+    };
+    let Some((name, digits)) = stem.rsplit_once('<') else {
+        return (palette_path, None);
+    };
+    let bytes = digits.as_bytes();
+    if bytes.len() != 3 || !bytes.iter().all(|b| (b'1'..=b'3').contains(b)) {
+        return (palette_path, None);
+    }
+    (name, Some([bytes[0] - b'1', bytes[1] - b'1', bytes[2] - b'1']))
+}
+
+/// Give each of primary, secondary and tertiary the entry its remap digit names, color
+/// and finish together. Glass and the decal colors are not part of the remap.
+pub(crate) fn apply_palette_slot_remap(palette: &mut mtl::TintPalette, remap: [u8; 3]) {
+    let colors = [palette.primary, palette.secondary, palette.tertiary];
+    let finishes = [
+        palette.finish.primary.clone(),
+        palette.finish.secondary.clone(),
+        palette.finish.tertiary.clone(),
+    ];
+    let pick = |slot: usize| usize::from(remap[slot]);
+    palette.primary = colors[pick(0)];
+    palette.secondary = colors[pick(1)];
+    palette.tertiary = colors[pick(2)];
+    palette.finish.primary = finishes[pick(0)].clone();
+    palette.finish.secondary = finishes[pick(1)].clone();
+    palette.finish.tertiary = finishes[pick(2)].clone();
+}
+
 /// Read tint palette colors from a TintPaletteTree record directly.
 pub(crate) fn query_tint_from_record(
     db: &Database,
@@ -744,6 +784,35 @@ mod tests {
         let a = palette_of("clda_env_heavy_backpack_01_02_01").expect("variant 01 has a palette");
         let b = palette_of("clda_env_heavy_backpack_01_02_04").expect("variant 04 has a palette");
         assert_ne!(a.primary, b.primary);
+    }
+
+    #[test]
+    fn a_palette_path_suffix_is_a_slot_remap() {
+        let path = "Libs/Foundry/Records/TintPalettes/Brand/Arccorp/arccorp_area_18_hospital_black_blue<122>";
+        assert_eq!(
+            split_palette_slot_remap(path),
+            ("Libs/Foundry/Records/TintPalettes/Brand/Arccorp/arccorp_area_18_hospital_black_blue", Some([0, 1, 1]))
+        );
+        for plain in ["brand/microtech/microtech_default", "odd<12>", "odd<124>", "odd<abc>", "odd<123"] {
+            assert_eq!(split_palette_slot_remap(plain), (plain, None));
+        }
+
+        let mut palette = mtl::TintPalette {
+            primary: [1.0, 0.0, 0.0],
+            secondary: [0.0, 1.0, 0.0],
+            tertiary: [0.0, 0.0, 1.0],
+            glass: [0.5, 0.5, 0.5],
+            ..Default::default()
+        };
+        palette.finish.secondary.glossiness = Some(0.25);
+        palette.finish.tertiary.glossiness = Some(0.75);
+        apply_palette_slot_remap(&mut palette, [2, 0, 1]); // <312>
+        assert_eq!(palette.primary, [0.0, 0.0, 1.0]);
+        assert_eq!(palette.secondary, [1.0, 0.0, 0.0]);
+        assert_eq!(palette.tertiary, [0.0, 1.0, 0.0]);
+        assert_eq!(palette.glass, [0.5, 0.5, 0.5]);
+        assert_eq!(palette.finish.primary.glossiness, Some(0.75));
+        assert_eq!(palette.finish.tertiary.glossiness, Some(0.25));
     }
 
     #[test]

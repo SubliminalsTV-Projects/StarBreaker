@@ -620,18 +620,28 @@ pub(crate) fn merge_interiors(target: &mut LoadedInteriors, source: LoadedInteri
 /// `Libs/Foundry/Records/TintPalettes/brand/microtech/microtech_default`) to its
 /// colours. Matches the `TintPaletteTree` record by EXACT short name — the
 /// previous `ends_with` match could resolve `default` to any `*_default` record.
+/// A trailing slot remap such as `<122>` is not part of the record name: it is
+/// applied to the colors and kept in the source name, so each remap of one
+/// record gets its own palette id.
 fn resolve_interior_palette(db: &Database, palette_path: &str) -> Option<mtl::TintPalette> {
-    let short = palette_path
+    let (record_path, remap) = super::palette::split_palette_slot_remap(palette_path);
+    let short = record_path
         .rsplit(['/', '\\'])
         .next()
-        .unwrap_or(palette_path)
+        .unwrap_or(record_path)
         .to_lowercase();
     let tpt_si = db.struct_id("TintPaletteTree")?;
     let record = db.records_of_type(tpt_si).find(|r| {
         let name = db.resolve_string2(r.name_offset).to_lowercase();
         name.rsplit('.').next().unwrap_or(&name) == short
     })?;
-    query_tint_from_record(db, record, Some(short))
+    let Some(remap) = remap else {
+        return query_tint_from_record(db, record, Some(short));
+    };
+    let digits: String = remap.iter().map(|slot| char::from(b'1' + slot)).collect();
+    let mut palette = query_tint_from_record(db, record, Some(format!("{short}_{digits}")))?;
+    super::palette::apply_palette_slot_remap(&mut palette, remap);
+    Some(palette)
 }
 
 /// Shared interior building: dedup CGFs, resolve GUIDs, collect placements and lights.
@@ -1561,6 +1571,24 @@ mod tests {
     };
     use crate::pipeline::nmc_bridge::mat4_from_array;
     use crate::types::{InteriorPlacement, UiBinding};
+
+    /// Real-P4K regression: the lift drop-off names its palette
+    /// `arccorp_area_18_hospital_black_blue<122>`. The suffix stopped the exact
+    /// record match, so the room exported with no palette and every tint went white.
+    #[test]
+    fn a_remapped_interior_palette_resolves_and_remaps() {
+        let Some(dcb) = crate::test_p4k::read(r"Data\Game2.dcb") else { return };
+        let db = starbreaker_datacore::database::Database::from_bytes(&dcb).expect("Game2.dcb parses");
+        let path = "Libs/Foundry/Records/TintPalettes/Brand/Arccorp/arccorp_area_18_hospital_black_blue";
+        let plain = super::resolve_interior_palette(&db, path).expect("the record resolves");
+        let remapped = super::resolve_interior_palette(&db, &format!("{path}<122>"))
+            .expect("the remapped path resolves to the same record");
+        assert_eq!(remapped.primary, plain.primary);
+        assert_eq!(remapped.secondary, plain.secondary);
+        assert_eq!(remapped.tertiary, plain.secondary);
+        assert_eq!(remapped.glass, plain.glass);
+        assert_ne!(remapped.source_name, plain.source_name, "each remap gets its own palette id");
+    }
 
     /// Real-P4K regression: the transit-peripheral inline canvas override must
     /// flow through to an emitted `physical` UI binding. The Carrack in-lift
