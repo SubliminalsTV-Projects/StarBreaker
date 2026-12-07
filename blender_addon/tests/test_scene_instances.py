@@ -347,5 +347,37 @@ class EntityLightImportTests(unittest.TestCase):
         self.assertEqual(calls, ["root-light", "child-light", "interior-light"])
 
 
+class InteriorContainerFrameTests(unittest.TestCase):
+    def _container_matrix(self, parent):
+        module = _load_orchestration()
+
+        class _ZUpTurn:
+            def __matmul__(self, other):
+                return ("z_up_turn", other)
+
+        module.SCENE_AXIS_CONVERSION_INV = _ZUpTurn()
+        importer = SimpleNamespace(
+            node_index_by_entity_name={},
+            _ensure_interior_collection=lambda: SimpleNamespace(objects=SimpleNamespace(link=lambda _: None)),
+            _flush_pending_view_layer_update=lambda: None,
+        )
+        interior = SimpleNamespace(name="room", parent_entity_name=None, parent_node_name=None,
+            container_transform="container", placements=[], lights=[])
+        anchor = module.OrchestrationMixin.import_interior_container(importer, interior, parent)
+        return module, anchor.matrix_local
+
+    def test_interior_under_the_z_up_node_keeps_its_converted_matrix(self):
+        _, matrix = self._container_matrix(_FakeObject("CryEngine_Z_up", None))
+        self.assertEqual(matrix, ("converted", "container"))
+
+    def test_interior_under_a_bare_package_root_takes_the_z_up_turn(self):
+        # A socpak's root entity has no mesh, so no CryEngine_Z_up node to parent to.
+        module = _load_orchestration()
+        root = _FakeObject("package", None)
+        root[module.PROP_PACKAGE_ROOT] = True
+        _, matrix = self._container_matrix(root)
+        self.assertEqual(matrix, ("z_up_turn", ("converted", "container")))
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
