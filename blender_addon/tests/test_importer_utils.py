@@ -69,7 +69,10 @@ for _pkg in ("starbreaker_addon", "starbreaker_addon.runtime", "starbreaker_addo
 from starbreaker_addon.manifest import MaterialSidecar, SubmaterialRecord
 from starbreaker_addon.material_contract import ContractInput, ShaderGroupContract
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin
-from starbreaker_addon.runtime.record_utils import _mesh_decal_authored_emission_strength
+from starbreaker_addon.runtime.record_utils import (
+    _illum_authored_emission_strength,
+    _mesh_decal_authored_emission_strength,
+)
 from starbreaker_addon.templates import screen_effects_apply_crt
 from starbreaker_addon.runtime.importer.utils import (
     _canonical_source_name,
@@ -569,6 +572,32 @@ class TestMeshDecalEmissionStrength(unittest.TestCase):
             ),
             1.0,
         )
+
+
+class TestIllumEmissionStrength(unittest.TestCase):
+    def test_glow_is_the_strength_not_the_emissive_color(self) -> None:
+        # Beacon White bootlight_m: Illum CalculateEmissive takes MatEmissiveColor.a (Glow).
+        bootlight = SubmaterialRecord.from_value(
+            {
+                "shader_family": "Illum",
+                "submaterial_name": "bootlight_m",
+                "authored_attributes": [
+                    {"name": "Emissive", "value": "0.13286835,0.76815128,0.48514995"},
+                    {"name": "Glow", "value": "0.1"},
+                ],
+            }
+        )
+        self.assertAlmostEqual(_illum_authored_emission_strength(bootlight), 0.1)
+
+    def test_emissive_color_alone_does_not_glow(self) -> None:
+        unlit = SubmaterialRecord.from_value(
+            {
+                "shader_family": "Illum",
+                "submaterial_name": "panel_m",
+                "authored_attributes": [{"name": "Emissive", "value": "1,1,1"}],
+            }
+        )
+        self.assertEqual(_illum_authored_emission_strength(unlit), 0.0)
 
 
 class TestScreenEffects(unittest.TestCase):

@@ -58,12 +58,11 @@ from ..constants import (
 )
 from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
 from ..record_utils import (
-    _float_authored_attribute,
     _uses_vertex_color_tint,
     _layer_texture_reference,
+    _illum_authored_emission_strength,
     _mesh_decal_authored_emission_strength,
     _matching_texture_reference,
-    _mean_triplet,
     _public_param_triplet,
     _is_virtual_tint_palette_stencil_decal,
     _routes_virtual_tint_palette_decal_alpha_to_decal_source,
@@ -1105,24 +1104,6 @@ class MaterialsMixin:
 
 
 
-    def _authored_emissive_triplet(self, submaterial: SubmaterialRecord) -> tuple[float, float, float] | None:
-        for attribute in submaterial.raw.get("authored_attributes", []):
-            if attribute.get("name") != "Emissive":
-                continue
-            value = attribute.get("value")
-            if isinstance(value, (list, tuple)) and len(value) >= 3:
-                try:
-                    return (float(value[0]), float(value[1]), float(value[2]))
-                except (TypeError, ValueError):
-                    return None
-            if isinstance(value, str):
-                parts = [part.strip() for part in value.split(",")]
-                if len(parts) >= 3:
-                    try:
-                        return (float(parts[0]), float(parts[1]), float(parts[2]))
-                    except (TypeError, ValueError):
-                        return None
-            return None
         return None
 
 
@@ -1376,26 +1357,10 @@ class MaterialsMixin:
 
 
     def _illum_emission_strength(self, submaterial: SubmaterialRecord) -> float:
-        emissive = self._authored_emissive_triplet(submaterial)
-        emissive_mean = _mean_triplet(emissive) if emissive is not None else None
-        if emissive_mean is not None and emissive_mean > 0.0:
-            return emissive_mean
-
-        glow_value = _float_authored_attribute(submaterial, "Glow")
-        if glow_value > 0.0:
-            return glow_value
-
-        if self._texture_export_path(submaterial, "emissive"):
-            return 1.0
-
-        material_name = " ".join(
-            part.lower()
-            for part in (submaterial.submaterial_name, submaterial.blender_material_name)
-            if part
+        return _illum_authored_emission_strength(
+            submaterial,
+            emissive_texture_path=self._texture_export_path(submaterial, "emissive"),
         )
-        if "glow" in material_name or "emissive" in material_name:
-            return 0.35
-        return 0.0
 
 
 

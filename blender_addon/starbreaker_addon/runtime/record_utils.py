@@ -318,6 +318,31 @@ def _mesh_decal_authored_emission_strength(
     return 0.0
 
 
+def _illum_authored_emission_strength(
+    submaterial: SubmaterialRecord,
+    *,
+    emissive_texture_path: str | None = None,
+) -> float:
+    # Illum CalculateEmissive(glowColour, MatEmissiveColor.a, instGlow): the
+    # strength is Glow and the color is the layer Albedo. The authored
+    # Emissive color does not enter the shader.
+    glow_value = _float_authored_attribute(submaterial, "Glow")
+    if glow_value > 0.0:
+        return glow_value
+
+    if emissive_texture_path:
+        return 1.0
+
+    material_name = " ".join(
+        part.lower()
+        for part in (submaterial.submaterial_name, submaterial.blender_material_name)
+        if part
+    )
+    if "glow" in material_name or "emissive" in material_name:
+        return 0.35
+    return 0.0
+
+
 def _hard_surface_angle_shift_enabled(submaterial: SubmaterialRecord) -> bool:
     if submaterial.decoded_feature_flags.has_iridescence:
         return True
