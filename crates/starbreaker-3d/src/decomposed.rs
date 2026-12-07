@@ -108,6 +108,9 @@ struct TextureDerivationStatus {
     roughness_min: Option<u8>,
     roughness_max: Option<u8>,
     roughness_mean: Option<u8>,
+    /// The authored mip chain as package files, from `selected_mip` down: entry `i` is mip
+    /// `selected_mip + i` (entry 0 is `export_path`). Empty when only one level was written.
+    mip_export_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3741,7 +3744,19 @@ fn export_texture_asset(
         ),
     }?;
 
+    let base_dimensions = png_dimensions(&bytes);
     let stored_path = insert_binary_file(files, requested_path, bytes);
+    if let (TextureFlavor::Normal, Some(dimensions)) = (flavor, base_dimensions) {
+        // The ddna normal's authored mips, beside mip 0 (see `export_mip_chain`).
+        export_mip_chain(
+            files,
+            dimensions,
+            texture_mip,
+            existing_asset_paths,
+            |mip| texture_relative_path(p4k, source_path, flavor, mip, TextureContainer::Png),
+            |mip| crate::pipeline::load_normal_texture(p4k, source_path, mip),
+        );
+    }
     texture_cache.insert(cache_key, stored_path.clone());
     Some(stored_path)
 }
@@ -4380,6 +4395,58 @@ fn insert_binary_file(files: &mut OutputFiles, requested_path: String, bytes: Ve
     files.insert_canonical(requested_path, bytes)
 }
 
+/// Width and height from a PNG's IHDR chunk.
+fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    Some((width, height))
+}
+
+/// Write the source's authored mips below `base_mip` as sibling PNGs (`_TEX{n}`), smallest last.
+///
+/// CIG bakes normal variance into the ddna gloss mips: a box-filtered mip 0 keeps the mean, the authored
+/// mips lower it (nylon_01 0.93 at mip 0, 0.55 at mip 6). A renderer that samples a tiled layer at its
+/// footprint mip needs the authored levels, not mips rebuilt from mip 0. `load(mip)` returns the package
+/// PNG for one level; the chain stops when a level no longer shrinks (the loader clamped to the last
+/// mip) or is under 4 px. Returns the paths of `base_mip + 1` onward.
+fn export_mip_chain(
+    files: &mut OutputFiles,
+    base_dimensions: (u32, u32),
+    base_mip: u32,
+    existing_asset_paths: Option<&HashSet<String>>,
+    path_for_mip: impl Fn(u32) -> String,
+    mut load: impl FnMut(u32) -> Option<Vec<u8>>,
+) -> Vec<String> {
+    const MIN_MIP_SIZE: u32 = 4;
+    let mut paths = Vec::new();
+    let mut previous = base_dimensions;
+    for mip in base_mip + 1..base_mip + 16 {
+        let path = path_for_mip(mip);
+        if existing_asset_paths.is_some_and(|existing| existing.contains(&path.to_ascii_lowercase())) {
+            paths.push(path);
+            previous = (previous.0.div_ceil(2), previous.1.div_ceil(2));
+            if previous.0.max(previous.1) < MIN_MIP_SIZE {
+                break;
+            }
+            continue;
+        }
+        let Some(bytes) = load(mip) else { break };
+        let Some(dimensions) = png_dimensions(&bytes) else { break };
+        if dimensions.0 >= previous.0 && dimensions.1 >= previous.1 {
+            break;
+        }
+        if dimensions.0.max(dimensions.1) < MIN_MIP_SIZE {
+            break;
+        }
+        paths.push(insert_binary_file(files, path, bytes));
+        previous = dimensions;
+    }
+    paths
+}
+
 fn hashed_variant_path(path: &str, bytes: &[u8]) -> String {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut hasher);
@@ -4705,6 +4772,12 @@ fn texture_derivation_status_json(status: &TextureDerivationStatus) -> serde_jso
         value.insert(
             "roughness_mean".to_string(),
             serde_json::json!(roughness_mean),
+        );
+    }
+    if !status.mip_export_paths.is_empty() {
+        value.insert(
+            "mip_export_paths".to_string(),
+            serde_json::json!(status.mip_export_paths),
         );
     }
     serde_json::Value::Object(value)
@@ -5247,19 +5320,42 @@ fn export_ddna_roughness_asset_with_status(
                 texture_cache.insert(cache_key, stored_path.clone());
                 stored_path
             };
-            (
-                Some(ddna_roughness_texture_ref(
-                    p4k,
-                    source_path,
-                    stored_path.clone(),
-                    loaded.container,
-                )),
-                ddna_roughness_derivation_status(
+            let mip_chain = if loaded.container == TextureContainer::Png {
+                export_mip_chain(
+                    files,
+                    (width, height),
+                    selected_mip,
+                    existing_asset_paths,
+                    |mip| {
+                        texture_relative_path(
+                            p4k,
+                            source_path,
+                            TextureFlavor::Roughness,
+                            mip,
+                            TextureContainer::Png,
+                        )
+                    },
+                    |mip| {
+                        crate::pipeline::load_roughness_texture_result(
+                            p4k,
+                            source_path,
+                            mip,
+                            TextureContainer::Png,
+                        )
+                        .ok()
+                        .filter(|level| level.selected_mip == mip)
+                        .map(|level| level.package_bytes)
+                    },
+                )
+            } else {
+                Vec::new()
+            };
+            let mut status = ddna_roughness_derivation_status(
                     p4k,
                     source_path,
                     "exported",
                     None,
-                    Some(stored_path),
+                    Some(stored_path.clone()),
                     Some(requested_mip),
                     Some(selected_mip),
                     Some(mip_selection),
@@ -5274,7 +5370,19 @@ fn export_ddna_roughness_asset_with_status(
                     roughness_min,
                     roughness_max,
                     roughness_mean,
-                ),
+                );
+            if !mip_chain.is_empty() {
+                status.mip_export_paths =
+                    std::iter::once(stored_path.clone()).chain(mip_chain).collect();
+            }
+            (
+                Some(ddna_roughness_texture_ref(
+                    p4k,
+                    source_path,
+                    stored_path.clone(),
+                    loaded.container,
+                )),
+                status,
             )
         }
         Err(error) => (
@@ -5389,6 +5497,7 @@ fn ddna_roughness_derivation_status(
         roughness_min,
         roughness_max,
         roughness_mean,
+        mip_export_paths: Vec::new(),
     }
 }
 
@@ -6518,6 +6627,7 @@ mod tests {
                     roughness_min: Some(125),
                     roughness_max: Some(250),
                     roughness_mean: Some(180),
+                    mip_export_paths: Vec::new(),
                 }],
                 slot_exports: vec![serde_json::json!({
                     "slot": "TexSlot3",
@@ -6588,6 +6698,7 @@ mod tests {
                 roughness_min: None,
                 roughness_max: None,
                 roughness_mean: None,
+                mip_export_paths: Vec::new(),
             }],
         }];
 
@@ -7837,6 +7948,66 @@ mod tests {
         let p2 = of.insert_canonical("Data/Foo/a.bin".to_string(), vec![1]);
         assert_eq!(p2, "Data/Foo/a.bin");
         assert_eq!(of.len(), 2);
+    }
+
+    fn png_header(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        bytes.extend_from_slice(&width.to_be_bytes());
+        bytes.extend_from_slice(&height.to_be_bytes());
+        bytes
+    }
+
+    #[test]
+    fn png_dimensions_reads_ihdr() {
+        assert_eq!(png_dimensions(&png_header(512, 256)), Some((512, 256)));
+        assert_eq!(png_dimensions(b"not a png at all, no header"), None);
+    }
+
+    #[test]
+    fn mip_chain_writes_each_authored_level_down_to_four_pixels() {
+        let mut files = OutputFiles::new();
+        let chain = export_mip_chain(
+            &mut files,
+            (64, 64),
+            0,
+            None,
+            |mip| format!("t_ddna_roughness_TEX{mip}.png"),
+            |mip| Some(png_header(64 >> mip, 64 >> mip)),
+        );
+        assert_eq!(
+            chain,
+            ["t_ddna_roughness_TEX1.png", "t_ddna_roughness_TEX2.png", "t_ddna_roughness_TEX3.png", "t_ddna_roughness_TEX4.png"]
+        );
+        assert_eq!(files.len(), 4);
+    }
+
+    #[test]
+    fn mip_chain_stops_where_the_source_clamps() {
+        // A source with three mips: the loader clamps every request past mip 2 to mip 2.
+        let mut files = OutputFiles::new();
+        let chain = export_mip_chain(
+            &mut files,
+            (256, 128),
+            0,
+            None,
+            |mip| format!("n_TEX{mip}.png"),
+            |mip| Some(png_header(256 >> mip.min(2), 128 >> mip.min(2))),
+        );
+        assert_eq!(chain, ["n_TEX1.png", "n_TEX2.png"]);
+    }
+
+    #[test]
+    fn mip_chain_starts_below_the_exported_mip() {
+        let mut files = OutputFiles::new();
+        let chain = export_mip_chain(
+            &mut files,
+            (128, 128),
+            2,
+            None,
+            |mip| format!("t_TEX{mip}.png"),
+            |mip| (mip <= 4).then(|| png_header(512 >> mip, 512 >> mip)),
+        );
+        assert_eq!(chain, ["t_TEX3.png", "t_TEX4.png"]);
     }
 
     #[test]
