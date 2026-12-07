@@ -19,7 +19,7 @@ use starbreaker_datacore::query::value::Value;
 use starbreaker_p4k::{MappedP4k, P4kArchive};
 
 use crate::error::Error;
-use crate::types::{InteriorMesh, InteriorPayload, LightInfo, LightStateInfo};
+use crate::types::{InteriorMesh, InteriorPayload, LightInfo, LightStateInfo, SocEntityRef};
 
 #[cfg(test)]
 #[path = "socpak_light_tests.rs"]
@@ -1355,7 +1355,10 @@ fn included_objects_to_meshes(io: &IncludedObjects) -> Vec<InteriorMesh> {
                     .and_then(|i| io.tint_palette_paths.get(i as usize).cloned()),
                 ui_canvas_guid: None,
                 ui_location_loc_key: None,
-                entity: Default::default(),
+                entity: SocEntityRef {
+                    brush_id: Some(obj.brush_id),
+                    ..Default::default()
+                },
             })
         })
         .collect()
@@ -1679,6 +1682,7 @@ fn parse_light_entities(
             if let Some(source) = &mut light.source_component {
                 source.class = Some(entity_class.to_owned());
             }
+            light.glow_link_brush_ids = entity_links::geom_link_brush_ids(xml, entity);
             return vec![light];
         }
     }
@@ -2004,6 +2008,8 @@ fn build_light_info_from_fields(
             .filter(|s| s.parse::<i32>().is_err())
             .map(str::to_owned),
         glow_multiplier,
+        link_ignores_color: source.boolean("miscParams.linkIgnoresColor"),
+        glow_link_brush_ids: Vec::new(),
         intensity_candela_proxy_model: crate::types::light_proxy_model(),
         attachment: None,
         light_style: active.and_then(|s| s.light_style),
@@ -2469,6 +2475,7 @@ mod tests {
                 vector1: [0.0; 3],
                 vector2: [0.0; 3],
                 tint_palette_index: None,
+                brush_id: 61,
             }],
         };
 
@@ -2477,6 +2484,7 @@ mod tests {
         assert_eq!(meshes.len(), 1);
         assert_eq!(meshes[0].cgf_path, "objects/props/toolbox.cgf");
         assert_eq!(meshes[0].material_path, None);
+        assert_eq!(meshes[0].entity.brush_id, Some(61), "a light's GeomLinks names the brush by it");
     }
 
     #[test]

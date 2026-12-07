@@ -975,6 +975,13 @@ pub struct LightInfo {
     /// Authored miscParams multiplier, retained separately from the legacy proxy.
     #[serde(default)]
     pub glow_multiplier: Option<f32>,
+    /// `miscParams.linkIgnoresColor`: a linked glow takes white, not the light color.
+    #[serde(default)]
+    pub link_ignores_color: Option<bool>,
+    /// `GeomLinks/LightGeomLink@BrushID`: the brushes in the same `.soc` whose
+    /// per-instance glow this light drives.
+    #[serde(default)]
+    pub glow_link_brush_ids: Vec<u32>,
     /// For spot lights: inner cone angle in degrees.
     pub inner_angle: Option<f32>,
     /// For spot lights: outer cone angle in degrees.
@@ -1097,6 +1104,9 @@ pub struct SocEntityRef {
     /// replace its class loadout. `None` when the entity authors none (the
     /// class loadout applies); `Some(vec![])` when it authors an empty one.
     pub inline_loadout: Option<Vec<InlineLoadoutEntry>>,
+    /// For `IncludedObjects` geometry: the brush's record index, which a
+    /// light's `GeomLinks/LightGeomLink@BrushID` names. `None` for entities.
+    pub brush_id: Option<u32>,
 }
 
 /// One `SItemPortLoadoutEntryParams` of an inline manual loadout.
@@ -1138,6 +1148,8 @@ pub struct PlacementIdentity {
     pub loadout_owner_entity_id: Option<String>,
     /// For a loadout-attached item: the item port it occupies on its parent.
     pub item_port_name: Option<String>,
+    /// For `IncludedObjects` geometry: the brush id a light's `GeomLinks` names.
+    pub brush_id: Option<u32>,
 }
 
 /// All geometry and lights from a single socpak interior container.

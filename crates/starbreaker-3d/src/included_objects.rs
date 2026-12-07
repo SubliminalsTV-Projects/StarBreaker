@@ -24,6 +24,10 @@ pub struct IncludedObject {
     /// trailing block). `None` when the object has no trailing block or the index
     /// is `0xFFFF` ("no palette override" — the object keeps its CGF materials).
     pub tint_palette_index: Option<u16>,
+    /// Position of this record in the objects section, counting every record
+    /// type (Type1, Type7, Type10). A light's `GeomLinks/LightGeomLink@BrushID`
+    /// names a brush by this index.
+    pub brush_id: u32,
 }
 
 /// Parsed IncludedObjects chunk data.
@@ -78,6 +82,7 @@ impl IncludedObjects {
         let len_objects_bytes = read_u32(data, &mut off)? as usize;
         let objects_end = off + len_objects_bytes;
         let mut objects = Vec::new();
+        let mut record_index = 0u32;
 
         while off + 4 <= objects_end {
             let obj_type = u32::from_le_bytes(
@@ -172,17 +177,21 @@ impl IncludedObjects {
                         vector1,
                         vector2,
                         tint_palette_index,
+                        brush_id: record_index,
                     });
+                    record_index += 1;
                     off = end;
                 }
                 0x0000_0007 => {
                     // Type7: 152 bytes total (4 type + 148 unknown)
                     log::debug!("IncludedObjects: skipping Type7 object at offset {off}");
+                    record_index += 1;
                     off += 152;
                 }
                 0x0000_0010 => {
                     // Type10: 136 bytes total
                     log::debug!("IncludedObjects: skipping Type10 object at offset {off}");
+                    record_index += 1;
                     off += 136;
                 }
                 _ => {
@@ -402,6 +411,27 @@ mod tests {
         let data = make_test_chunk(0, 0xFFFF);
         let io = IncludedObjects::from_bytes(&data).unwrap();
         assert_eq!(io.objects[0].tint_palette_index, None);
+    }
+
+    #[test]
+    fn brush_id_counts_the_skipped_records_before_it() {
+        // LightGeomLink@BrushID names a brush by record index across every
+        // record type: elev_util_dropoff's cage is the one Type1 among 63
+        // records, at index 61, and its light links BrushID 61.
+        let chunk = make_test_chunk(0, 0xFFFF);
+        let header = 4 + 4 + 256 + 4 + 28;
+        let mut type10 = vec![0u8; 136];
+        type10[..4].copy_from_slice(&0x10u32.to_le_bytes());
+        let mut type7 = vec![0u8; 152];
+        type7[..4].copy_from_slice(&7u32.to_le_bytes());
+        let objects = [type10.as_slice(), type7.as_slice(), &chunk[header + 4..]].concat();
+        let mut data = chunk[..header].to_vec();
+        data.extend_from_slice(&(objects.len() as u32).to_le_bytes());
+        data.extend_from_slice(&objects);
+
+        let io = IncludedObjects::from_bytes(&data).unwrap();
+        assert_eq!(io.objects.len(), 1);
+        assert_eq!(io.objects[0].brush_id, 2);
     }
 
     #[test]

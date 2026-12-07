@@ -149,6 +149,7 @@ impl<'db, 'data> LightResolver<'db, 'data> {
                 .and_then(|class| self.class_component(class))
                 .map_or_else(|| source.clone(), |base| source.inherit(base));
             let attachment = light.attachment.take();
+            let glow_link_brush_ids = std::mem::take(&mut light.glow_link_brush_ids);
             light = super::build_light_info_from_fields(
                 &merged,
                 &light.name,
@@ -156,6 +157,7 @@ impl<'db, 'data> LightResolver<'db, 'data> {
                 &light.rotation,
             );
             light.attachment = attachment;
+            light.glow_link_brush_ids = glow_link_brush_ids;
             light.source_component = None;
         }
         let options = self

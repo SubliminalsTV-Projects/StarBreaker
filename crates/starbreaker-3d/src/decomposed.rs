@@ -2399,6 +2399,7 @@ fn interior_container_json(container: &InteriorContainerRecord) -> serde_json::V
                 "links": placement.identity.links,
                 "loadout_owner_entity_id": placement.identity.loadout_owner_entity_id,
                 "item_port_name": placement.identity.item_port_name,
+                "brush_id": placement.identity.brush_id,
                 "ui_bindings": placement.ui_bindings.iter().map(ui_binding_json).collect::<Vec<_>>(),
                 "transform": placement.transform,
                 "palette_id": placement.palette_id,
@@ -7908,6 +7909,7 @@ mod tests {
                     links: vec!["target-id".into()],
                     loadout_owner_entity_id: None,
                     item_port_name: None,
+                    brush_id: None,
                 },
                 ui_bindings: Vec::new(),
                 transform: [

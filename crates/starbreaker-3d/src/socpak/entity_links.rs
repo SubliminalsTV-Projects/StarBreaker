@@ -27,7 +27,20 @@ pub(crate) fn entity_ref(xml: &CryXml, entity: &CryXmlNode) -> SocEntityRef {
         entity_id,
         links: entity_links(xml, entity),
         inline_loadout: inline_loadout(xml, entity),
+        brush_id: None,
     }
+}
+
+/// `<GeomLinks><LightGeomLink BrushID="…"/></GeomLinks>` of a light entity:
+/// the brushes whose per-instance glow it drives, in authored order.
+pub(crate) fn geom_link_brush_ids(xml: &CryXml, entity: &CryXmlNode) -> Vec<u32> {
+    let Some(links) = child(xml, entity, "GeomLinks") else {
+        return Vec::new();
+    };
+    xml.node_children(links)
+        .filter(|link| xml.node_tag(link) == "LightGeomLink")
+        .filter_map(|link| attr(xml, link, "BrushID")?.parse().ok())
+        .collect()
 }
 
 fn child<'a>(xml: &CryXml<'a>, node: &CryXmlNode, tag: &str) -> Option<&'a CryXmlNode> {
@@ -160,5 +173,20 @@ mod tests {
         );
         assert_eq!(entity.entity_id, None);
         assert_eq!(entity.inline_loadout, Some(Vec::new()));
+    }
+
+    #[test]
+    fn reads_a_light_entitys_geom_link_brush_ids() {
+        let bytes = crate::test_xml::encode(
+            r#"<Entity Name="Light-1" EntityClass="Light">
+                 <PropertiesDataCore/>
+                 <GeomLinks>
+                   <LightGeomLink BrushID="61"/>
+                   <LightGeomLink BrushID="7"/>
+                 </GeomLinks>
+               </Entity>"#,
+        );
+        let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+        assert_eq!(geom_link_brush_ids(&xml, xml.root()), [61, 7]);
     }
 }
