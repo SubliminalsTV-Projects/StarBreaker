@@ -113,9 +113,10 @@ def _manifest_layer_finish(layer: LayerManifestEntry) -> dict[str, Any]:
 
     Primary and Wear run LayerAttribs_ApplyTintsAndPalette, Secondary runs LayerAttribs_ApplyTints (no
     palette). The layer's TintMode (Layer.cfxb: Diffuse and Specular = 0, Diffuse only = 1, Specular
-    only = 2) decides what its tint is folded into, and which of ApplyPaletteParams' tintDiffuse /
+    only = 2) decides whether its tint reaches the albedo, and which of ApplyPaletteParams' tintDiffuse /
     tintSpecular bits the palette gets: the palette colour tints the albedo, the palette specular
-    replaces the layer specular.
+    replaces the layer specular. The layer tint never scales the reflectance (R11, withdrawn by Sub on
+    12-05 and again on 12-08).
     """
     tints_albedo, tints_reflectance = layer_tint_targets(layer)
     channel = (
@@ -126,8 +127,7 @@ def _manifest_layer_finish(layer: LayerManifestEntry) -> dict[str, Any]:
     palette_specular = channel is not None and tints_reflectance
     metallic = _layer_snapshot_float(layer, "metallic")
     specular = _layer_snapshot_triplet(layer, "specular")
-    if specular is not None and layer.tint_color is not None and tints_reflectance and not palette_specular:
-        specular = tuple(round(float(s) * float(t), 6) for s, t in zip(specular, layer.tint_color))
+    # The layer tint never reaches the reflectance: Sub's ruling on R11, 12-05 and again 12-08.
     return {
         "palette_channel": channel,
         "palette_tints_albedo": tints_albedo,

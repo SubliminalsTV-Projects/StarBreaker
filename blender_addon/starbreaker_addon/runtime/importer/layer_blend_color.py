@@ -29,11 +29,12 @@ def layer_tint_mode(layer):
 
 
 def layer_tint_targets(layer):
-    """(tints Albedo, tints Reflectance) for the layer's TintMode.
+    """(tints Albedo, takes the palette specular) for the layer's TintMode.
 
     Layer.cfxb declares the enum: Diffuse and Specular = 0, Diffuse only = 1, Specular only = 2. The
-    shaders never branch on it; it decides what the engine folds into the layer's DiffRGB / SpecRGB and
-    which of ApplyPaletteParams' tintDiffuse / tintSpecular bits it sets.
+    shaders never branch on it; it decides what the engine folds into the layer's DiffRGB and which of
+    ApplyPaletteParams' tintDiffuse / tintSpecular bits it sets. The layer's own tint never scales its
+    reflectance (R11, withdrawn by Sub twice: 12-05 and 12-08).
     """
     mode = layer_tint_mode(layer)
     return mode != 2, mode != 1
@@ -71,8 +72,7 @@ def _layer_color(importer, nodes, layer, palette, row, hal_shift=None):
     tints_albedo, tints_reflectance = layer_tint_targets(layer)
     tint = layer.tint_color if layer.tint_color is not None else (1.0, 1.0, 1.0)
     color = _color_mix(nodes, 1.0, diffuse, tint if tints_albedo else (1.0, 1.0, 1.0), multiply=True)
-    if tints_reflectance:
-        specular = tuple(s * t for s, t in zip(specular, tint))
+    # The layer tint never reaches the reflectance: Sub's ruling on R11, 12-05 and again 12-08.
     palette_specular = None
     if layer.palette_channel is not None and palette is not None:
         # ApplyPaletteParams: tintDiffuse tints the Albedo; tintSpecular replaces the layer specular.
