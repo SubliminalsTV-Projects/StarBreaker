@@ -235,6 +235,29 @@ class TemplateTests(unittest.TestCase):
         textures = representative_textures(decal)
         self.assertEqual(textures["opacity"], "Data/Textures/test/decal_diff.png")
 
+    def test_layer_blend_surface_normal_is_texslot3_never_a_decal_slot(self) -> None:
+        # LayerBlendParams: TexSlot3 = MacroNormalMap ("applies over all layers"); under %DECALS TexSlot2 is
+        # POMDecalNormalMap, read only on the decal UV. The Morozov SH-I wore its decal atlas as a plate normal.
+        def tex(slot, role, name, kind="source", source=None):
+            return TextureReference(role=role, slot=slot, export_kind=kind,
+                source_path=source or f"Data/t/{name}.tif", export_path=f"Data/t/{name}_TEX0.png")
+        base = synthetic_submaterial("LayerBlend_V2", tokens=["NORMAL_MAP", "BLEND_MAP", "DECALS"])
+        record = SubmaterialRecord(**{
+            **base.__dict__,
+            "texture_slots": [tex("TexSlot1", "base_color", "decal"), tex("TexSlot2", "normal_gloss", "poms_ddna"),
+                              tex("TexSlot3", "normal_gloss", "legs_ddna")],
+            "direct_textures": [tex(None, "normal_gloss", "poms_ddna")],
+            "derived_textures": [
+                tex(None, "roughness", "poms_ddna_roughness", "derived_ddna_alpha", "Data/t/poms_ddna.tif"),
+                tex(None, "roughness", "legs_ddna_roughness", "derived_ddna_alpha", "Data/t/legs_ddna.tif"),
+            ],
+        })
+        textures = representative_textures(record)
+        self.assertEqual(textures["normal"], "Data/t/legs_ddna_TEX0.png")
+        self.assertEqual(textures["roughness"], "Data/t/legs_ddna_roughness_TEX0.png")
+        no_macro = SubmaterialRecord(**{**record.__dict__, "texture_slots": record.texture_slots[:2]})
+        self.assertIsNone(representative_textures(no_macro)["normal"])
+
     def test_smoothness_texture_reference_falls_back_to_layer_texture_slots(self) -> None:
         component = MaterialSidecar.from_file(COMPONENT_MASTER)
         layered_hard_surface = next(

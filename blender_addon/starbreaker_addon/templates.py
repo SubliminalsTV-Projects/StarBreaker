@@ -115,6 +115,27 @@ def first_texture_export(submaterial: SubmaterialRecord, roles: tuple[str, ...])
     return None
 
 
+def _layer_blend_macro_surface(submaterial: SubmaterialRecord) -> tuple[str | None, str | None]:
+    """(normal, roughness) export paths of a LayerBlend_V2 material's own surface: TexSlot3 only.
+
+    LayerBlendParams binds MacroNormalMap ("applies over all layers") to TexSlot3 and SharedGlossMap to
+    its alpha. TexSlot2 is POMDecalNormalMap, which only %DECALS declares: ApplyPOMDecals reads it on the
+    packed decal UV, where decal u is in (0, 1], blended by the decal's alpha. It is never the surface
+    normal on UV0, and neither is any other decal slot (TexSlot1/4/8/9).
+    """
+    macro = next((
+        texture for texture in submaterial.texture_slots
+        if texture.slot == "TexSlot3" and texture.role in NORMAL_ROLES and texture.export_path
+    ), None)
+    if macro is None:
+        return None, None
+    roughness = next((
+        texture.export_path for texture in _all_texture_candidates(submaterial)
+        if texture.role in ROUGHNESS_ROLES and texture.export_path and texture.source_path == macro.source_path
+    ), None)
+    return macro.export_path, roughness
+
+
 def representative_textures(submaterial: SubmaterialRecord) -> dict[str, str | None]:
     layer_base = next((layer.diffuse_export_path for layer in submaterial.layer_manifest if layer.diffuse_export_path), None)
     layer_normal = next((layer.normal_export_path for layer in submaterial.layer_manifest if layer.normal_export_path), None)
@@ -136,10 +157,14 @@ def representative_textures(submaterial: SubmaterialRecord) -> dict[str, str | N
             and texture.role != "decal_sheet"
             and not (has_decals and texture.slot in {"TexSlot3", "TexSlot9"})
         ), None)
+    normal = first_texture_export(submaterial, NORMAL_ROLES)
+    roughness = first_texture_export(submaterial, ROUGHNESS_ROLES)
+    if submaterial.shader_family == "LayerBlend_V2":
+        normal, roughness = _layer_blend_macro_surface(submaterial)
     return {
         "base_color": base_color or layer_base,
-        "normal": first_texture_export(submaterial, NORMAL_ROLES) or layer_normal,
-        "roughness": first_texture_export(submaterial, ROUGHNESS_ROLES) or layer_roughness,
+        "normal": normal or layer_normal,
+        "roughness": roughness or layer_roughness,
         "mask": first_texture_export(submaterial, MASK_ROLES),
         "height": first_texture_export(submaterial, HEIGHT_ROLES),
         "opacity": first_texture_export(submaterial, OPACITY_ROLES),
