@@ -3122,6 +3122,22 @@ fn build_submaterial_json(
     value["emissive"] = crate::material_semantics::emissive(material);
     value["alpha_config"] = crate::material_semantics::alpha_config(material);
     value["decal"] = crate::material_semantics::decal(material).unwrap_or(serde_json::Value::Null);
+    if !material.pathless_layers.is_empty() {
+        // Layers authored with an empty Path: no layer file, so no textures, snapshot or resolved
+        // material; only what the material itself authors on the <Layer> entry.
+        value["pathless_layers"] = material.pathless_layers.iter().map(|layer| serde_json::json!({
+            "name": layer.name,
+            "tint_color": layer.tint_color,
+            "wear_tint": layer.wear_tint,
+            "palette_channel": palette_channel_json(layer.palette_tint, false),
+            "gloss_mult": layer.gloss_mult,
+            "wear_gloss": layer.wear_gloss,
+            "uv_tiling": layer.uv_tiling,
+            "height_bias": layer.height_bias,
+            "height_scale": layer.height_scale,
+            "authored_attributes": authored_attributes_json(&layer.authored_attributes),
+        })).collect::<Vec<_>>().into();
+    }
     value
 }
 
@@ -6003,6 +6019,7 @@ mod tests {
             surface_type: String::new(),
             diffuse_tex: Some("Objects/Ships/Test/hull_diff.dds".into()),
             normal_tex: Some("Objects/Ships/Test/hull_ddna.dds".into()),
+            pathless_layers: Vec::new(),
             layers: vec![mtl::MatLayer {
                 name: "Primary".into(),
                 path: "libs/materials/metal/test_layer.mtl".into(),

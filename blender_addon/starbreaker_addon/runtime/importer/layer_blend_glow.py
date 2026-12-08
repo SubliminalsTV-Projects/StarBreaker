@@ -19,6 +19,10 @@ material's ``Emissive`` colour does not enter the shader. ``materialGlow`` is
 ``Glow`` as linear glow, ``400 * Glow^2`` (``material_glow_to_linear``), as for
 Illum (``_illum_emission_strength``).
 
+A layer 1 authored with an empty Path (``pathless_layers``) glows by the same rule: no layer file
+means a white DiffRGB and no texture, so its colour is its tint (reference shot 07, Artimex Chairman's
+Club: the face glows the layer tint (0.27, 0.014, 0), not the material's orange Emissive).
+
 Not ported: the EmissiveMap (no LayerBlend_V2 material that authors Glow sets
 ``EmissiveMode`` 1), the instance's linked glow, and ``Emissive *= 1 -
 dirtAmount`` (object dirt, which the add-on does not model).
@@ -83,7 +87,9 @@ def apply_layer_blend_glow(importer: Any, nodes: Any, submaterial: Any, palette:
     if glow <= 0.0:
         return False
     indexed = {layer.name: layer for layer in submaterial.layer_manifest}
-    base, wear = indexed.get("BaseLayer1"), indexed.get("WearLayer1")
+    pathless = {layer.name: layer for layer in getattr(submaterial, "pathless_layers", None) or ()}
+    base = indexed.get("BaseLayer1") or pathless.get("BaseLayer1")
+    wear = indexed.get("WearLayer1") or pathless.get("WearLayer1")
     if base is None:
         return False
     alpha = _first_layer_alpha(importer, nodes, submaterial)

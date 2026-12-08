@@ -109,6 +109,47 @@ class LayerBlendColorTests(unittest.TestCase):
                 albedo, _ = module._blend_layers(importer, None, layers, mask, None, 0)
                 self.assertEqual(albedo, (expected,) * 3)
 
+    @staticmethod
+    def _pathless(name, tint):
+        return SimpleNamespace(name=name, layer_snapshot={}, resolved_material={}, tint_color=tint,
+            palette_channel=None, diffuse_export_path=None, uv_tiling=None)
+
+    def test_pathless_layer_joins_the_albedo_but_not_the_reflectance(self):
+        # No layer file: a white DiffRGB under the tint (shot 07); its SpecRGB is not in the shaders.
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
+        layers = [self._pathless("BaseLayer1", (.27, .0137, 0.0))] + [
+            SimpleNamespace(layer_snapshot={"diffuse": [v] * 3, "specular": [s] * 3}, resolved_material={},
+                tint_color=None, palette_channel=None, diffuse_export_path=None) for v, s in ((.2, .5), (.3, .6), (.4, .9))]
+        albedo, f0 = module._blend_layers(importer, None, layers, (1, 0, 0), None, 0, albedo_only=[True, False, False, False])
+        self.assertEqual(albedo, (.27, .0137, 0.0))
+        self.assertEqual(f0, (.9, .9, .9))
+        albedo, f0 = module._blend_layers(importer, None, layers, (0, 1, 0), None, 0, albedo_only=[True, False, False, False])
+        self.assertEqual((albedo, f0), ((.2,) * 3, (.5,) * 3))
+
+    def test_pathless_layers_fill_the_stack(self):
+        pathed = [SimpleNamespace(name=name) for name in ("BaseLayer2", "BaseLayer3", "BaseLayer4")]
+        base1, wear2 = self._pathless("BaseLayer1", (1, 0, 0)), self._pathless("WearLayer2", (0, 1, 0))
+        links = SimpleNamespace(new=lambda *args: None)
+        image = SimpleNamespace(outputs=[object()], id_data=SimpleNamespace(links=links))
+        separate = SimpleNamespace(inputs=[object()], outputs=[object()] * 3, id_data=image.id_data)
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: image, _apply_uv_tiling=lambda nodes, links, image, *args, **kwargs: image)
+        record = SimpleNamespace(shader_family="LayerBlend_V2", layer_manifest=pathed, pathless_layers=[base1, wear2],
+            texture_slots=[SimpleNamespace(role="blend_mask", export_path="mask")], public_params={})
+        with patch.object(module, "_blend_layers", return_value=((.1,) * 3, (.2,) * 3)) as blend:
+            self.assertTrue(module.apply_layer_blend_color(importer, SimpleNamespace(new=lambda kind: separate), record, None, None,
+                self._surface(image.id_data)))
+        args = blend.call_args_list[0].args
+        self.assertEqual(args[2], [base1, *pathed])
+        self.assertEqual(args[7], [None, wear2, None, None])
+        self.assertEqual((args[9], args[10]), ([True, False, False, False], [False, True, False, False]))
+
+    def test_a_pathless_layer_four_stays_as_before(self):
+        # Layer 4 starts the stack; its Reflectance would be the engine's unknown default.
+        record = SimpleNamespace(shader_family="LayerBlend_V2", pathless_layers=[self._pathless("BaseLayer4", (1, 1, 1))],
+            layer_manifest=[SimpleNamespace(name=n) for n in ("BaseLayer1", "BaseLayer2", "BaseLayer3")],
+            texture_slots=[SimpleNamespace(role="blend_mask", export_path="mask")], public_params={})
+        self.assertFalse(module.apply_layer_blend_color(None, None, record, None, None, self._surface()))
+
     def setUp(self):
         def color_mix(nodes, factor, first, second, *, multiply=False):
             return tuple(a * b if multiply else a * (1 - factor) + b * factor for a, b in zip(first, second))

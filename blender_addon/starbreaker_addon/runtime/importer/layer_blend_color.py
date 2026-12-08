@@ -10,6 +10,11 @@ IOR, Specular Tint and level (``engine_f0``).
 Wear is per layer: ``BlendLayers_BranchGradWear`` weighs base layer i by ``layerAlpha[i] * (1 -
 blendAlpha_i)`` and wear layer i by ``layerAlpha[i] * blendAlpha_i``, so each layer is
 ``lerp(base_i, wear_i, blendAlpha_i)`` before the stack (``layer_blend_wear``).
+
+A layer authored with an empty Path (``pathless_layers``) has no layer file. The engine still blends
+it: its Albedo is its tint over a white DiffRGB (reference shot 07, where such a layer's tint is the
+glow colour). What the engine packs for its SpecRGB is not in the shaders, so it joins the Albedo mix
+only and the Reflectance keeps the layers beneath it.
 """
 
 from __future__ import annotations
@@ -95,20 +100,24 @@ def _layer_color(importer, nodes, layer, palette, row, hal_shift=None):
     return color, reflectance
 
 
-def _worn_color(importer, nodes, base, wear, alpha, palette, row, hal_shift=None):
+def _worn_color(importer, nodes, base, wear, alpha, palette, row, hal_shift=None, wear_albedo_only=False):
     """One layer's (Albedo, Reflectance): ``lerp(base, wear, blendAlpha)``.
 
     Wear layers skip the HAL: ``BlendLayers_BranchGradWear`` runs ``Layer_ApplyLayerEffects`` on base
-    layers only. A missing alpha (or 0) leaves the base layer alone.
+    layers only. A missing alpha (or 0) leaves the base layer alone. A pathless wear layer
+    (``wear_albedo_only``) wears the Albedo only.
     """
     albedo, reflectance = _layer_color(importer, nodes, base, palette, row, hal_shift)
     if wear is None or alpha is None or (isinstance(alpha, (int, float)) and alpha <= 0.0):
         return albedo, reflectance
     wear_albedo, wear_reflectance = _layer_color(importer, nodes, wear, palette, row - 1000)
+    if wear_albedo_only:
+        return _color_mix(nodes, alpha, albedo, wear_albedo), reflectance
     return _color_mix(nodes, alpha, albedo, wear_albedo), _color_mix(nodes, alpha, reflectance, wear_reflectance)
 
 
-def _blend_layers(importer, nodes, layers, channels, palette, row, hal_shift=None, wear_layers=None, wear_alphas=None):
+def _blend_layers(importer, nodes, layers, channels, palette, row, hal_shift=None, wear_layers=None, wear_alphas=None,
+                  albedo_only=None, wear_albedo_only=None):
     """(Albedo, Reflectance) of the four-layer stack.
 
     ``GetLayerAlpha`` gives layer i the weight blendMap[i] x (1 - the weights above it), layer 4 the
@@ -118,15 +127,27 @@ def _blend_layers(importer, nodes, layers, channels, palette, row, hal_shift=Non
     """
     wear_layers = wear_layers or [None] * 4
     wear_alphas = wear_alphas or [None] * 4
-    values = [_worn_color(importer, nodes, layer, wear_layers[i], wear_alphas[i], palette, row - i * 220, hal_shift)
+    albedo_only = albedo_only or [False] * 4
+    wear_albedo_only = wear_albedo_only or [False] * 4
+    values = [_worn_color(importer, nodes, layer, wear_layers[i], wear_alphas[i], palette, row - i * 220, hal_shift,
+                          wear_albedo_only[i])
               if layer is not None else None for i, layer in enumerate(layers)]
     albedo, reflectance = values[3]
     for index in (2, 1, 0):
         if values[index] is None:
             continue
         albedo = _color_mix(nodes, channels[index], albedo, values[index][0])
-        reflectance = _color_mix(nodes, channels[index], reflectance, values[index][1])
+        if not albedo_only[index]:
+            reflectance = _color_mix(nodes, channels[index], reflectance, values[index][1])
     return albedo, reflectance
+
+
+def _pathless_wear_alpha(importer, nodes, submaterial, layer, index):
+    """``blendAlpha`` of a pathless base layer, by the Layer.cfxb defaults it falls back to."""
+    from ..wear_utils import layer_shading_model, layer_wear_falloff, remap_start_for_shading_model
+    from .layer_blend_wear import layer_wear_alpha
+    return layer_wear_alpha(importer, nodes, submaterial, x=-1100, y=-5900 - index * 200,
+        falloff=layer_wear_falloff(layer), remap_start=remap_start_for_shading_model(layer_shading_model(layer)))
 
 
 def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_alphas, principled, hal_shift=None):
@@ -137,9 +158,25 @@ def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_alphas, 
     base_layers = [indexed.get(f"BaseLayer{i}") for i in range(1, 5)]
     wear_layers = [indexed.get(f"WearLayer{i}") for i in range(1, 5)]
     alphas = list(wear_alphas) if wear_alphas is not None else [None] * 4
+    pathless = {layer.name: layer for layer in getattr(submaterial, "pathless_layers", None) or ()}
+    albedo_only = [False] * 4
+    wear_albedo_only = [False] * 4
+    # Only inside a four-layer stack: layer 4 starts it, and its Reflectance would be the engine's
+    # unknown default, so a stack without a pathed layer 4 stays as before.
+    stacked = base_layers[3] is not None
+    for index in range(4):
+        if wear_layers[index] is None and f"WearLayer{index + 1}" in pathless:
+            wear_layers[index] = pathless[f"WearLayer{index + 1}"]
+            wear_albedo_only[index] = True
+        if index < 3 and stacked and base_layers[index] is None and f"BaseLayer{index + 1}" in pathless:
+            base_layers[index] = pathless[f"BaseLayer{index + 1}"]
+            albedo_only[index] = True
+            if wear_alphas is not None and wear_layers[index] is not None:
+                alphas[index] = _pathless_wear_alpha(importer, nodes, submaterial, base_layers[index], index)
     if base_layers[0] is not None and all(layer is None for layer in base_layers[1:]):
         # One layer and no blend map: the engine shades BaseLayer1 alone, by the same rules.
-        albedo, reflectance = _worn_color(importer, nodes, base_layers[0], wear_layers[0], alphas[0], palette, -2200, hal_shift)
+        albedo, reflectance = _worn_color(importer, nodes, base_layers[0], wear_layers[0], alphas[0], palette, -2200, hal_shift,
+            wear_albedo_only[0])
     else:
         if base_layers[3] is None:
             return False
@@ -155,7 +192,7 @@ def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_alphas, 
         separate.mode = "RGB"
         separate.id_data.links.new(image.outputs[0], separate.inputs[0])
         albedo, reflectance = _blend_layers(importer, nodes, base_layers, separate.outputs, palette, -2200, hal_shift,
-            wear_layers, alphas)
+            wear_layers, alphas, albedo_only, wear_albedo_only)
     for name, value in (("Base Color", albedo), ("Metallic", 0.0), ("F0", reflectance), ("Use F0", 1.0)):
         _set_input(principled, name, value)
     return True

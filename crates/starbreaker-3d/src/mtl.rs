@@ -158,6 +158,9 @@ pub struct SubMaterial {
     /// Parsed MatLayers (LayerBlend/HardSurface shaders). Each layer references
     /// an external .mtl with its own textures, tint color, and palette channel.
     pub layers: Vec<MatLayer>,
+    /// MatLayers authored with an empty `Path`: no layer file, but the engine still blends them.
+    /// Kept apart from `layers`, whose first entry many callers take as the primary layer.
+    pub pathless_layers: Vec<MatLayer>,
     /// Palette tint channel from first layer with PaletteTint > 0: 1=entryA, 2=entryB, 3=entryC, 0=none.
     pub palette_tint: u8,
     /// All parsed texture bindings, including non-exported slots and virtual inputs.
@@ -908,6 +911,7 @@ fn parse_sub_material(
     let mut diffuse_tex = None;
     let mut normal_tex = None;
     let mut layers = Vec::new();
+    let mut pathless_layers = Vec::new();
     let mut palette_tint: u8 = 0;
     let mut texture_slots = Vec::new();
     let mut public_params = Vec::new();
@@ -996,24 +1000,27 @@ fn parse_sub_material(
                             _ => {}
                         }
                     }
-                    if !lpath.is_empty() {
-                        layers.push(MatLayer {
-                            name: lname,
-                            path: lpath,
-                            sub_material: lsub_material,
-                            tint_color: ltint,
-                            wear_tint: lwear_tint,
-                            palette_tint: lpalette,
-                            gloss_mult: lgloss_mult,
-                            wear_gloss: lwear_gloss,
-                            uv_tiling: luv_tiling,
-                            height_bias: lheight_bias,
-                            height_scale: lheight_scale,
-                            authored_attributes,
-                            authored_child_blocks,
-                            snapshot: None,
-                            resolved_material: None,
-                        });
+                    let layer = MatLayer {
+                        name: lname,
+                        path: lpath,
+                        sub_material: lsub_material,
+                        tint_color: ltint,
+                        wear_tint: lwear_tint,
+                        palette_tint: lpalette,
+                        gloss_mult: lgloss_mult,
+                        wear_gloss: lwear_gloss,
+                        uv_tiling: luv_tiling,
+                        height_bias: lheight_bias,
+                        height_scale: lheight_scale,
+                        authored_attributes,
+                        authored_child_blocks,
+                        snapshot: None,
+                        resolved_material: None,
+                    };
+                    if layer.path.is_empty() {
+                        pathless_layers.push(layer);
+                    } else {
+                        layers.push(layer);
                     }
                     // First layer with PaletteTint > 0 determines the palette channel
                     if lpalette > 0 && palette_tint == 0 {
@@ -1044,6 +1051,7 @@ fn parse_sub_material(
         diffuse_tex,
         normal_tex,
         layers,
+        pathless_layers,
         palette_tint,
         texture_slots,
         public_params,
@@ -1281,6 +1289,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn pathless_layers_are_kept_apart() {
+        // A <Layer> with an empty Path has no layer file; the engine still blends it (its tint is
+        // the glow colour on the Artimex face, reference shot 07), so it is kept, but not in
+        // `layers`, whose first entry callers take as the primary layer.
+        let xml = "<Material Shader=\"LayerBlend_V2\"><MatLayers>            <Layer Name=\"BaseLayer1\" Path=\"\" TintColor=\"0.27,0.0137,0\" GlossMult=\"0.36\" UVTiling=\"61.8\" PaletteTint=\"0\"/>            <Layer Name=\"BaseLayer2\" Path=\"materials/layers/synthetic/plastic_polished.mtl\" TintColor=\"0.5,0.5,0.5\"/>            <Layer Name=\"WearLayer1\" TintColor=\"1,1,1\"/>            </MatLayers></Material>";
+        let parsed = parse_mtl(&crate::test_xml::encode(xml)).unwrap();
+        let material = &parsed.materials[0];
+        let names = |layers: &[MatLayer]| layers.iter().map(|layer| layer.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&material.layers), ["BaseLayer2"]);
+        assert_eq!(names(&material.pathless_layers), ["BaseLayer1", "WearLayer1"]);
+        let base = &material.pathless_layers[0];
+        assert!(base.path.is_empty());
+        assert_eq!(base.tint_color, [0.27, 0.0137, 0.0]);
+        assert_eq!((base.gloss_mult, base.uv_tiling), (0.36, 61.8));
+    }
+
     fn dummy_submaterial(shader: &str, string_gen_mask: &str) -> SubMaterial {
         SubMaterial {
             name: String::new(),
@@ -1298,6 +1323,7 @@ mod tests {
             diffuse_tex: None,
             normal_tex: None,
             layers: Vec::new(),
+            pathless_layers: Vec::new(),
             palette_tint: 0,
             texture_slots: Vec::new(),
             public_params: Vec::new(),
@@ -1591,6 +1617,7 @@ mod tests {
             diffuse_tex: None,
             normal_tex: None,
             layers: Vec::new(),
+            pathless_layers: Vec::new(),
             palette_tint: 0,
             texture_slots: Vec::new(),
             public_params: Vec::new(),

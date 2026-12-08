@@ -330,6 +330,8 @@ class SubmaterialRecord:
     virtual_inputs: list[str]
     raw: JsonDict
     screen_effects: JsonDict = field(default_factory=dict)
+    # <Layer> entries authored with an empty Path (no layer file); never in ``layer_manifest``.
+    pathless_layers: list[LayerManifestEntry] = field(default_factory=list)
 
     @classmethod
     def from_value(cls, value: Any) -> SubmaterialRecord:
@@ -348,6 +350,7 @@ class SubmaterialRecord:
             derived_textures=[TextureReference.from_value(item) for item in data.get("derived_textures", [])],
             texture_slots=[TextureReference.from_value(item) for item in data.get("texture_slots", [])],
             layer_manifest=[LayerManifestEntry.from_value(item) for item in data.get("layer_manifest", [])],
+            pathless_layers=[LayerManifestEntry.from_value(item) for item in data.get("pathless_layers", [])],
             palette_routing=PaletteRouting.from_value(data.get("palette_routing")),
             public_params=_as_dict(data.get("public_params")),
             screen_effects=_as_dict(data.get("screen_effects")),

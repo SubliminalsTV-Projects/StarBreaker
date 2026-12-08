@@ -165,6 +165,23 @@ class LayerBlendGlowTests(unittest.TestCase):
         record.shader_family = "HardSurface"
         self.assertFalse(emit(record)[0])
 
+    def test_pathless_layer_one_glows_its_tint(self):
+        # Artimex Chairman's Club face01_m: BaseLayer1 has no Path; reference shot 07 glows its tint.
+        record = material()
+        record.layer_manifest = [entry for entry in record.layer_manifest if entry.name != "BaseLayer1"]
+        record.pathless_layers = [SimpleNamespace(
+            name="BaseLayer1", resolved_material={}, layer_snapshot={}, tint_color=(0.27, 0.0137, 0.0),
+            palette_channel=None, diffuse_export_path=None, uv_tiling=61.8)]
+        applied, out, importer = emit(record, mask=(0.5, 0.0, 0.0), wear=0.0)
+        self.assertTrue(applied)
+        self.assertColor(_value(out.inputs["Emission Color"]), (0.0675, 0.003425, 0.0))  # tint x 0.5^2
+        self.assertEqual(importer.wear_calls, [(0.5, 0.0)])  # Layer.cfxb defaults: falloff 0.5, Standard
+
+    def test_without_layer_one_there_is_still_no_glow(self):
+        record = material()
+        record.layer_manifest = [entry for entry in record.layer_manifest if entry.name != "BaseLayer1"]
+        self.assertFalse(emit(record)[0])
+
 
 if __name__ == "__main__":
     unittest.main()
