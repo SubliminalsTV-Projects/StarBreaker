@@ -95,7 +95,8 @@ SCRIPT = textwrap.dedent(
         sidecar = MaterialSidecar.from_file(sidecar_path)
         material = importer.material_for_submaterial("Data/m_glass_test.materials.json", sidecar, sidecar.submaterials[0], palette)
         result["top_level"] = sorted({{n.bl_idname for n in material.node_tree.nodes}})
-        result["wear"] = next(n for n in material.node_tree.nodes if n.label == "StarBreaker GlassPBR").inputs["Wear"].default_value
+        group = next(n for n in material.node_tree.nodes if n.label == "StarBreaker GlassPBR")
+        result["instance"] = [group.inputs[name].default_value for name in ("Instance Wear", "Instance Dirt")]
 
         scene = bpy.context.scene
         for obj in list(scene.objects):
@@ -202,7 +203,7 @@ class GlassPbrMaterialTests(unittest.TestCase):
     def test_the_top_level_holds_only_images_groups_and_mapping(self) -> None:
         # plus the palette group's Decal UV feed, which every palette consumer gets
         allowed = {"ShaderNodeOutputMaterial", "ShaderNodeTexImage", "ShaderNodeGroup", "ShaderNodeMapping",
-                   "ShaderNodeTexCoord", "ShaderNodeUVMap"}
+                   "ShaderNodeTexCoord", "ShaderNodeUVMap", "ShaderNodeAttribute"}  # the vertex colour (wear mask)
         self.assertLessEqual(set(self.result["top_level"]), allowed)
 
     def test_head_on_the_background_is_tinted_by_the_palette_glass(self) -> None:
@@ -211,8 +212,8 @@ class GlassPbrMaterialTests(unittest.TestCase):
     def test_at_an_angle_the_path_and_fresnel_grow(self) -> None:
         self.assert_pixel(self.result["oblique"], _expected(0.5))
 
-    def test_the_glass_wears_by_the_chosen_amount(self) -> None:
-        self.assertAlmostEqual(self.result["wear"], 0.15, places=5)
+    def test_the_item_is_pristine_unless_told_otherwise(self) -> None:
+        self.assertEqual(self.result["instance"], [0.0, 0.0])
 
     def test_a_back_face_is_culled(self) -> None:
         self.assert_pixel(self.result["back_face"], [1.0, 1.0, 1.0])

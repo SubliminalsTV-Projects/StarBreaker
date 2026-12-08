@@ -27,10 +27,22 @@ of its own, so its colour takes Schlick's at the view angle; the engine's lights
 vector, which for a mirror-smooth visor is the same angle. The material is single-sided (no two-sided flag),
 so its back faces are culled, as the rasteriser does.
 
-Wear is ``Smoothness *= lerp(1, wearSmoothnessTexture, wearAmt)`` (``LayerAttribs_AddMicroSurface``), but
-``wearSmoothnessTexture`` is TexSlot6, bound per object, and its default is not known, so the decoded
-factor cannot be computed. :data:`GLASS_WEAR` stands in for it: smoothness is scaled by ``1 - GLASS_WEAR``.
-Its 0.15 is a chosen value, not a decoded one.
+Wear and dirt, as ``GlassShared`` computes them (the vertex colour's alpha is the blend mask; no %BLEND_MASK):
+
+    BlendFunc(o, m, b, s, f) = saturate((saturate(b + (1 - b) * o) - m * s) / f)^2
+    wearAmt      = BlendFunc(instWear, vertexAlpha, WearBlendBase, WearBlendMask, WearBlendFalloff)
+    Smoothness  *= lerp(1, TexSlot6(baseUV * WearTiling), wearAmt)          (LayerAttribs_AddMicroSurface)
+    dirtAmt      = BlendFunc(instDirt, vertexAlpha, DirtBlendBase, DirtBlendMask, DirtBlendFalloff)   (%DIRT)
+    dirtOpacity  = saturate(TexSlot11(baseUV * DirtTiling).a * dirtAmt * 2)
+    Smoothness   = lerp(Smoothness, DIRT_GLOSS (0), dirtOpacity)              (LayerAttribs_Blend)
+
+``instWear`` and ``instDirt`` are per-instance values the CPU fills (``instData``). The group's Instance Wear and
+Instance Dirt inputs take them in the engine's units and default to 0, a pristine item. ``WearBlendBase`` and
+``DirtBlendBase`` still show on a pristine item: they are the authored "even on a brand new object" amounts.
+A material without TexSlot6 takes 1 (no change): the engine's default for the empty slot is not known. A
+material without TexSlot11 takes dirt alpha 0, for the same reason. A mesh without vertex colours reads alpha 1.
+Of the dirt layer only its smoothness is ported: its albedo (TexSlot11 x ``instData.dirtColor``), its F0
+(DIRT_SPECULAR 0.03) and its opacity are not.
 
 Not ported: %DIRT, %CONDENSATION, %CRACKS, %DECAL, %EMISSIVE_MAP, %REFRACTION and fog.
 """
@@ -50,10 +62,7 @@ THIN_FILM_EXPORT_PATH = "Engine/EngineAssets/Textures/thinfilm.png"
 FACING_GROUP = "StarBreaker Runtime GlassPBR Facing"
 FACING_SIGNATURE = "glass_pbr_facing_v1"
 GLASS_GROUP = "StarBreaker Runtime GlassPBR"
-GLASS_SIGNATURE = "glass_pbr_v2"
-
-# Smoothness lost to wear on every GlassPBR material: chosen, not decoded (TexSlot6's default is unknown).
-GLASS_WEAR = 0.15
+GLASS_SIGNATURE = "glass_pbr_v3"
 
 # glassLib defaults for params a material does not author.
 _PARAM_DEFAULTS = {
@@ -62,6 +71,14 @@ _PARAM_DEFAULTS = {
     "thinfilmthickness": 1.0,
     "thinfilmstrength": 1.0,
     "glasstintstrength": 1.0,
+    "weartiling": 1.0,
+    "wearblendbase": 0.1,
+    "wearblendmask": 1.0,
+    "wearblendfalloff": 0.75,
+    "dirttiling": 1.0,
+    "dirtblendbase": 0.1,
+    "dirtblendmask": 1.0,
+    "dirtblendfalloff": 1.0,
 }
 
 
@@ -123,11 +140,21 @@ def build_glass_pbr_material(importer: Any, material: Any, submaterial: Any, pal
     mapping.inputs["Location"].default_value = (0.0, 1.0 - v_tiling, 0.0)
     links.new(coords.outputs["UV"], mapping.inputs["Vector"])
 
-    def glass_texture(path: str | None, y: int, *, color: bool) -> Any:
+    def glass_texture(path: str | None, y: int, *, color: bool, uv: Any = None) -> Any:
         image = importer._image_node(nodes, path, x=-300, y=y, is_color=color) if path else None
         if image is not None:
-            links.new(mapping.outputs["Vector"], image.inputs["Vector"])
+            links.new((uv or mapping).outputs["Vector"], image.inputs["Vector"])
         return image
+
+    def tiled(scale: float, y: int) -> Any:
+        """baseUV * scale, in the engine's top-down v."""
+        node = nodes.new("ShaderNodeMapping")
+        node.location = (-600, y)
+        node.vector_type = "POINT"
+        node.inputs["Scale"].default_value = (scale, scale, 1.0)
+        node.inputs["Location"].default_value = (0.0, 1.0 - scale, 0.0)
+        links.new(coords.outputs["UV"], node.inputs["Vector"])
+        return node
 
     if "NORMAL_MAP" in tokens:
         normal = glass_texture(_normal_path(submaterial), -300, color=False)
@@ -147,6 +174,28 @@ def build_glass_pbr_material(importer: Any, material: Any, submaterial: Any, pal
         if height is not None:
             links.new(height.outputs["Color"], _input_socket(glass, "Height"))
 
+    # wear and dirt: the vertex colour's alpha is the blend mask (alpha 1 where a mesh has no colours)
+    vertex = nodes.new("ShaderNodeAttribute")
+    vertex.location = (100, -700)
+    vertex.attribute_name = "Color"
+    links.new(_output_socket(vertex, "Alpha"), _input_socket(glass, "Vertex Alpha"))
+    for name, param in (("Wear Blend Base", "wearblendbase"), ("Wear Blend Mask", "wearblendmask"),
+                        ("Wear Blend Falloff", "wearblendfalloff")):
+        put(glass, name, _param(submaterial, param))
+    wear_gloss = glass_texture(_slot_path(submaterial, "TexSlot6"), -900, color=False,
+                               uv=tiled(_param(submaterial, "weartiling"), -900))
+    if wear_gloss is not None:
+        links.new(wear_gloss.outputs["Color"], _input_socket(glass, "Wear Gloss"))
+    if "DIRT" in tokens:
+        put(glass, "Use Dirt", 1.0)
+        for name, param in (("Dirt Blend Base", "dirtblendbase"), ("Dirt Blend Mask", "dirtblendmask"),
+                            ("Dirt Blend Falloff", "dirtblendfalloff")):
+            put(glass, name, _param(submaterial, param))
+        dirt = glass_texture(_slot_path(submaterial, "TexSlot11"), -1200, color=True,
+                             uv=tiled(_param(submaterial, "dirttiling"), -1200))
+        if dirt is not None:
+            links.new(dirt.outputs["Alpha"], _input_socket(glass, "Dirt Alpha"))
+
     links.new(_output_socket(facing, "Normal"), _input_socket(glass, "Normal"))
     if "THIN_FILM" in tokens:
         put(facing, "Thin Film Thickness", _param(submaterial, "thinfilmthickness"))
@@ -163,7 +212,6 @@ def build_glass_pbr_material(importer: Any, material: Any, submaterial: Any, pal
     put(glass, "Transmissive", (*diffuse, 1.0))
     put(glass, "F0", specular[0])
     put(glass, "Smoothness", (float(shininess) if shininess else DEFAULT_SHININESS) / 255.0)
-    put(glass, "Wear", GLASS_WEAR)
     if "USE_TINT_PALETTE" in tokens and palette is not None:
         links.new(importer._palette_color_socket(nodes, palette, "glass", x=350, y=300), _input_socket(glass, "Palette Glass"))
         put(glass, "Glass Tint Strength", _param(submaterial, "glasstintstrength"))
@@ -227,7 +275,18 @@ def _ensure_glass_group(importer: Any) -> Any:
             ("Smoothness", "NodeSocketFloat"),
             ("Gloss", "NodeSocketFloat"),
             ("Use Gloss Map", "NodeSocketFloat"),
-            ("Wear", "NodeSocketFloat"),
+            ("Wear Gloss", "NodeSocketColor"),
+            ("Vertex Alpha", "NodeSocketFloat"),
+            ("Instance Wear", "NodeSocketFloat"),
+            ("Wear Blend Base", "NodeSocketFloat"),
+            ("Wear Blend Mask", "NodeSocketFloat"),
+            ("Wear Blend Falloff", "NodeSocketFloat"),
+            ("Use Dirt", "NodeSocketFloat"),
+            ("Instance Dirt", "NodeSocketFloat"),
+            ("Dirt Alpha", "NodeSocketFloat"),
+            ("Dirt Blend Base", "NodeSocketFloat"),
+            ("Dirt Blend Mask", "NodeSocketFloat"),
+            ("Dirt Blend Falloff", "NodeSocketFloat"),
             ("Thin Film", "NodeSocketColor"),
             ("Thin Film Strength", "NodeSocketFloat"),
             ("Height", "NodeSocketFloat"),
@@ -238,7 +297,11 @@ def _ensure_glass_group(importer: Any) -> Any:
     if tree.get("starbreaker_runtime_built_signature") == GLASS_SIGNATURE:
         return tree
     for name, value in (("Tint Map", (1.0, 1.0, 1.0, 1.0)), ("Height", 1.0), ("Thin Film", (0.25, 0.25, 0.25, 1.0)),
-                        ("Transmissive", (1.0, 1.0, 1.0, 1.0)), ("Palette Glass", (1.0, 1.0, 1.0, 1.0))):
+                        ("Transmissive", (1.0, 1.0, 1.0, 1.0)), ("Palette Glass", (1.0, 1.0, 1.0, 1.0)),
+                        ("Wear Gloss", (1.0, 1.0, 1.0, 1.0)), ("Vertex Alpha", 1.0), ("Instance Wear", 0.0),
+                        ("Wear Blend Base", 0.1), ("Wear Blend Mask", 1.0), ("Wear Blend Falloff", 0.75),
+                        ("Use Dirt", 0.0), ("Instance Dirt", 0.0), ("Dirt Alpha", 0.0), ("Dirt Blend Base", 0.1),
+                        ("Dirt Blend Mask", 1.0), ("Dirt Blend Falloff", 1.0)):
         tree.interface.items_tree[name].default_value = value
     nodes, links = tree.nodes, tree.links
     g = NodeMath(nodes, links)
@@ -258,7 +321,24 @@ def _ensure_glass_group(importer: Any) -> Any:
     # smoothness = MatSpecColor.a * gloss; the gloss map holds sqrt(1 - gloss)
     gloss_map = g.math("SUBTRACT", 1.0, g.math("MULTIPLY", inp("Gloss"), inp("Gloss")))
     smoothness = g.math("MULTIPLY", inp("Smoothness"), g.lerp(1.0, gloss_map, inp("Use Gloss Map")), clamp=True)
-    smoothness = g.math("MULTIPLY", smoothness, g.math("SUBTRACT", 1.0, inp("Wear")), clamp=True)
+
+    def blend_func(amount: Any, mask: Any, base: Any, strength: Any, falloff: Any) -> Any:
+        """glassLib BlendFunc: saturate((saturate(b + (1 - b) * o) - m * s) / f)^2."""
+        level = saturate(g.math("ADD", base, g.math("MULTIPLY", g.math("SUBTRACT", 1.0, base), amount)))
+        blend = saturate(g.math("DIVIDE", g.math("SUBTRACT", level, g.math("MULTIPLY", mask, strength)),
+                                g.math("MAXIMUM", falloff, 1e-6)))
+        return g.math("MULTIPLY", blend, blend)
+
+    # wear: Smoothness *= lerp(1, TexSlot6, wearAmt)
+    wear_amount = blend_func(inp("Instance Wear"), inp("Vertex Alpha"), inp("Wear Blend Base"),
+                             inp("Wear Blend Mask"), inp("Wear Blend Falloff"))
+    wear_gloss = g.lerp(1.0, g.split(inp("Wear Gloss"))[0], wear_amount)
+    smoothness = g.math("MULTIPLY", smoothness, wear_gloss, clamp=True)
+    # dirt (%DIRT): a layer of DIRT_GLOSS 0 over the glass, at opacity saturate(TexSlot11.a * dirtAmt * 2)
+    dirt_amount = g.math("MULTIPLY", inp("Use Dirt"), blend_func(
+        inp("Instance Dirt"), inp("Vertex Alpha"), inp("Dirt Blend Base"), inp("Dirt Blend Mask"), inp("Dirt Blend Falloff")))
+    dirt_opacity = saturate(g.math("MULTIPLY", g.math("MULTIPLY", inp("Dirt Alpha"), dirt_amount), 2.0))
+    smoothness = g.math("MULTIPLY", smoothness, g.math("SUBTRACT", 1.0, dirt_opacity), clamp=True)
     roughness = g.math("SUBTRACT", 1.0, smoothness, clamp=True)  # GGX alpha (1 - s)^2; Blender squares roughness
 
     root = g.math("SQRT", inp("F0"))
