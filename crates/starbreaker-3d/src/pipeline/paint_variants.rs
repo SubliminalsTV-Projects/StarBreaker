@@ -9,7 +9,8 @@
 //! - [`node_material_path`]: the material a node draws with; a `SubGeometry`
 //!   node naming none takes its geometry file's own material, not the root's.
 //! - [`resolve_paint_override`]: the palette and material of the paint the
-//!   default loadout equips.
+//!   default loadout equips or, with none, of the node the record's own
+//!   `geometryTags` selects ([`own_geometry_tag`]).
 //! - [`enumerate_paint_variants_for_entity`]: every paint variant of a hull
 //!   its paint port accepts ([`retain_accepted_paints`], port data from
 //!   `paint_port.rs`), written to `paints.json` / `palettes.json`.
@@ -116,11 +117,31 @@ pub(super) fn geometry_components<'a>(db: &'a Database, record: &Record) -> Vec<
         .unwrap_or_default()
 }
 
-/// Resolve paint-based palette and material overrides from an equipped paint item.
+/// The tag a record's own data selects its look with: a weapon's
+/// `SCItemWeaponComponentParams.geometryTags` (`Tint01` on
+/// `hdgw_rifle_ballistic_01_tint01`). Every colourway record of a weapon
+/// carries the same tagged `SubGeometry` nodes; this tag is what makes it one
+/// of them. `None` when the record names none (the base weapon).
+pub(crate) fn own_geometry_tag(db: &Database, record: &Record) -> Option<String> {
+    let tags = db
+        .compile_path::<String>(record.struct_id(), "Components[SCItemWeaponComponentParams].geometryTags")
+        .ok()
+        .and_then(|c| db.query_single::<String>(&c, record).ok().flatten())?;
+    selector_tag(&tags).map(str::to_owned)
+}
+
+/// A `geometryTags` value as a node selector: trimmed, `None` when empty.
+pub(crate) fn selector_tag(tags: &str) -> Option<&str> {
+    Some(tags.trim()).filter(|t| !t.is_empty())
+}
+
+/// Resolve the root's palette and material from a tagged geometry node.
 ///
-/// Finds the paint item in the loadout (hardpoint_paint), extracts the `@Tag` from its
-/// AttachDef.Tags, matches it against the entity's tagged paint nodes, and returns the
-/// overridden palette and material. Falls through to the originals if no paint is found.
+/// The tag comes from the paint item the default loadout equips (its
+/// AttachDef.Tags `@Tag`, a hull paint) or, with no paint equipped, from the
+/// record's own `geometryTags` ([`own_geometry_tag`], a weapon colourway). The
+/// matched node's palette and material replace the originals; with no tag, or
+/// no node it names, the originals stay.
 pub(crate) fn resolve_paint_override(
     db: &Database,
     p4k: &MappedP4k,
@@ -133,36 +154,43 @@ pub(crate) fn resolve_paint_override(
         .children
         .iter()
         .find(|c| c.item_port_name.to_lowercase().contains("paint"));
-    let Some(paint_node) = paint_node else {
-        return (default_palette, default_mtl);
+    let (tag, source_name) = match paint_node {
+        Some(paint_node) => {
+            let tags = db
+                .compile_path::<String>(
+                    paint_node.record.struct_id(),
+                    "Components[SAttachableComponentParams].AttachDef.Tags",
+                )
+                .ok()
+                .and_then(|c| db.query_single::<String>(&c, &paint_node.record).ok().flatten())
+                .unwrap_or_default();
+            // Extract @Tag from the tags string (e.g., "Paint_Gladius @GladiusPirate" → "GladiusPirate").
+            let Some(paint_tag) = super::paint_port::paint_selector(&tags) else {
+                log::info!("  paint '{}' has no @Tag in '{tags}', using default palette", paint_node.entity_name);
+                return (default_palette, default_mtl);
+            };
+            log::info!("  paint '{}' selects tag '{paint_tag}'", paint_node.entity_name);
+            (paint_tag.to_owned(), paint_node.entity_name.clone())
+        }
+        None => {
+            let Some(tag) = own_geometry_tag(db, entity_record) else {
+                return (default_palette, default_mtl);
+            };
+            log::info!("  '{}' selects its own geometry tag '{tag}'", root_node.entity_name);
+            (tag, root_node.entity_name.clone())
+        }
     };
-
-    let tags = db
-        .compile_path::<String>(
-            paint_node.record.struct_id(),
-            "Components[SAttachableComponentParams].AttachDef.Tags",
-        )
-        .ok()
-        .and_then(|c| db.query_single::<String>(&c, &paint_node.record).ok().flatten())
-        .unwrap_or_default();
-
-    // Extract @Tag from the tags string (e.g., "Paint_Gladius @GladiusPirate" → "GladiusPirate").
-    let Some(paint_tag) = super::paint_port::paint_selector(&tags) else {
-        log::info!("  paint '{}' has no @Tag in '{tags}', using default palette", paint_node.entity_name);
-        return (default_palette, default_mtl);
-    };
-    log::info!("  paint '{}' selects tag '{paint_tag}'", paint_node.entity_name);
 
     let components = geometry_components(db, entity_record);
-    let Some(node) = components.iter().find_map(|c| find_tagged_paint_node(c, paint_tag)) else {
-        log::warn!("  paint tag '{paint_tag}' not found in the hull's tagged paint nodes");
+    let Some(node) = components.iter().find_map(|c| find_tagged_paint_node(c, &tag)) else {
+        log::warn!("  tag '{tag}' not found in the entity's tagged geometry nodes");
         return (default_palette, default_mtl);
     };
     log::info!("  matched paint node [{}] tag='{}'", node.index, node.tag);
 
     let palette = node
         .palette_holder
-        .and_then(|holder| extract_subgeometry_palette(holder, Some(paint_node.entity_name.clone())));
+        .and_then(|holder| extract_subgeometry_palette(holder, Some(source_name.clone())));
     if let Some(p) = &palette {
         log::info!(
             "  paint palette: primary=[{:.2},{:.2},{:.2}] secondary=[{:.2},{:.2},{:.2}]",
@@ -176,7 +204,7 @@ pub(crate) fn resolve_paint_override(
         .and_then(|geometry| geometry_own_material_path(p4k, geometry));
     let material_path = node_material_path(&node, geometry_own_material.as_deref());
     let override_info = mtl::PaintOverrideInfo {
-        paint_item_name: paint_node.entity_name.clone(),
+        paint_item_name: source_name,
         subgeometry_tag: node.tag.to_string(),
         subgeometry_index: node.index,
         material_path: material_path.clone(),
@@ -484,6 +512,35 @@ mod tests {
         let mut unfiltered = all.clone();
         retain_accepted_paints(&mut unfiltered, None);
         assert_eq!(unfiltered.len(), 4);
+    }
+
+    /// A weapon colourway record (hdgw_rifle_ballistic_01_tint01) carries the
+    /// same tagged nodes as its siblings; its own `geometryTags` picks one, whose
+    /// palette and material are its look. The base record names no tag.
+    #[test]
+    fn a_weapon_record_selects_its_colourway_by_its_own_geometry_tags() {
+        let c = component(
+            vec![
+                sub_geometry("Tint01", "", Some("synthetic_tint01")),
+                sub_geometry("Tint03", "gun/cosmetics/gun_tint03_mat.mtl", Some("synthetic_base")),
+                sub_geometry("Sf01", "gun/cosmetics/gun_sf01_mat.mtl", None),
+            ],
+            vec![],
+        );
+        let tag = selector_tag("Tint03").expect("the record's tag");
+        let node = find_tagged_paint_node(&c, tag).expect("its node");
+        assert_eq!(node_material_path(&node, None).as_deref(), Some("Data/gun/cosmetics/gun_tint03_mat.mtl"));
+        assert!(node.palette_holder.and_then(|h| extract_subgeometry_palette(h, None)).is_some());
+
+        let tag = selector_tag("Tint01").unwrap();
+        let node = find_tagged_paint_node(&c, tag).unwrap();
+        assert!(node.palette_holder.and_then(|h| extract_subgeometry_palette(h, None)).is_some(), "Tint01 is a palette");
+
+        let node = find_tagged_paint_node(&c, selector_tag("Sf01").unwrap()).unwrap();
+        assert!(node.palette_holder.and_then(|h| extract_subgeometry_palette(h, None)).is_none(), "Sf01 keeps the root palette");
+
+        assert_eq!(selector_tag(""), None, "the base weapon names no tag");
+        assert_eq!(selector_tag("  "), None);
     }
 
 }
