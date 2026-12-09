@@ -269,11 +269,16 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
     importer_stub.PackageImporter = PackageImporter
     sys.modules["sb_pkg_test_runtime.importer"] = importer_stub
 
-    source = (ADDON_ROOT / "runtime" / "package_ops.py").read_text()
+    record_utils_stub = types.ModuleType("sb_pkg_test_runtime.record_utils")
+    record_utils_stub.material_glow_to_linear = lambda glow: 400.0 * glow * glow
+    sys.modules["sb_pkg_test_runtime.record_utils"] = record_utils_stub
+
+    source = (ADDON_ROOT / "runtime" / "package_ops.py").read_text(encoding="utf-8")
     source = source.replace("from ..manifest import", "from sb_pkg_test_addon.manifest import")
     source = source.replace("from ..palette import", "from sb_pkg_test_addon.palette import")
     source = source.replace("from .constants import", "from sb_pkg_test_runtime.constants import")
     source = source.replace("from .validators import", "from sb_pkg_test_runtime.validators import")
+    source = source.replace("from .record_utils import", "from sb_pkg_test_runtime.record_utils import")
     source = source.replace("from .importer import PackageImporter", "from sb_pkg_test_runtime.importer import PackageImporter")
     module = types.ModuleType("sb_pkg_test_runtime.package_ops")
     module.__file__ = str(ADDON_ROOT / "runtime" / "package_ops.py")
@@ -1226,7 +1231,7 @@ class PackageOpsTests(unittest.TestCase):
         self.assertIs(thruster_mesh.material_slots[0].material, thruster_material)
         self.assertAlmostEqual(
             mesh.material_slots[0].material.node_tree.nodes[0].inputs["Emission Strength"].default_value,
-            2.16,
+            12.24,  # 400 * 0.16^2 (the mtl Glow as linear glow) + 2.0
         )
         self.assertAlmostEqual(
             thruster_mesh.material_slots[0].material.node_tree.nodes[0].inputs["Emission Strength"].default_value,
