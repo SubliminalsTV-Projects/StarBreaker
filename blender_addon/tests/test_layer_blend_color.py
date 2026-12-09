@@ -109,6 +109,34 @@ class LayerBlendColorTests(unittest.TestCase):
                 albedo, _ = module._blend_layers(importer, None, layers, mask, None, 0)
                 self.assertEqual(albedo, (expected,) * 3)
 
+    def test_tint_brings_its_hue_to_the_reflectance(self):
+        # Xanthule (shot 19): anodized_metal_clearcoat, spec 1, gold tint, gives gold F0 at the layer's level.
+        gold = module.tint_reflectance((1.0, 1.0, 1.0), (1.0, .314, .089))
+        self.assertAlmostEqual(max(gold), 1.0)
+        self.assertGreater(gold[0], gold[1])
+        self.assertGreater(gold[1], gold[2])
+        # Xanthule Tahn: iridescence_metal, spec .617, navy tint. The prediction for the settling shot.
+        navy = module.tint_reflectance((.617,) * 3, (.070, .082, .175))
+        for got, expected in zip(navy, (.247, .289, .617)):
+            self.assertAlmostEqual(got, expected, places=3)
+        # Shrike trim (shot 12): near-black neutral tints leave the reflectance as it is.
+        for tint in ((.02, .02, .02), (.13, .13, .13)):
+            for got, expected in zip(module.tint_reflectance((.254,) * 3, tint), (.254,) * 3):
+                self.assertAlmostEqual(got, expected)
+        self.assertEqual(module.tint_reflectance((.5, .5, .5), (0.0, 0.0, 0.0)), (.5, .5, .5))
+
+    def test_layer_colour_folds_the_tint_by_tint_mode(self):
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
+
+        def layer(mode):
+            return SimpleNamespace(layer_snapshot={"diffuse": [1.0] * 3, "specular": [1.0] * 3},
+                resolved_material={"authored_public_params": [{"name": "TintMode", "value": mode}]},
+                tint_color=(1.0, .314, .089), palette_channel=None, diffuse_export_path=None)
+        gold = module.tint_reflectance((1.0, 1.0, 1.0), (1.0, .314, .089))
+        self.assertEqual(module._layer_color(importer, None, layer("0"), None, 0)[1], gold)
+        self.assertEqual(module._layer_color(importer, None, layer("2"), None, 0)[1], gold)
+        self.assertEqual(module._layer_color(importer, None, layer("1"), None, 0)[1], (1.0, 1.0, 1.0))
+
     @staticmethod
     def _pathless(name, tint):
         return SimpleNamespace(name=name, layer_snapshot={}, resolved_material={}, tint_color=tint,
@@ -266,18 +294,23 @@ class LayerBlendColorTests(unittest.TestCase):
     def test_tint_mode_picks_what_the_layer_tint_reaches(self):
         # Layer.cfxb TintMode: Diffuse and Specular = 0, Diffuse only = 1, Specular only = 2.
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
-        for mode, expected in (("0", ((.25, .125, .5), (.6, .6, .6))),
+        for mode, expected in (("0", ((.25, .125, .5), (.3, .15, .6))),
                                ("1", ((.25, .125, .5), (.6, .6, .6))),
-                               ("2", ((.5, .5, .5), (.6, .6, .6)))):
+                               ("2", ((.5, .5, .5), (.3, .15, .6)))):
             with self.subTest(mode=mode):
                 layer = SimpleNamespace(layer_snapshot={"diffuse": [.5] * 3, "specular": [.6] * 3},
                     tint_color=(.5, .25, 1.0), palette_channel=None, diffuse_export_path=None,
                     resolved_material={"authored_public_params": [{"name": "TintMode", "value": mode}]})
                 self.assertEqual(module._layer_color(importer, None, layer, None, 0), expected)
 
-    def test_metal_reflectance_does_not_take_the_layer_tint(self):
+    def test_metal_reflectance_is_not_darkened_by_the_layer_tint(self):
         # R11 multiplied a tinted metal's reflectance by its layer tint. Sub withdrew it twice (12-05, 12-08):
-        # "we want to stay true to the game". Don't re-impose it without asking him.
+        # "we want to stay true to the game". Asked again on 12-08, he said: "my instinct is telling me that
+        # R11 had something within it that is what the game does. So nothing from R11 should have been
+        # removed if it's stuff that the game does... I don't want it back. I just want a one-to-one
+        # translation." He was told the hue half goes in and the darkening half stays out. The references
+        # keep the tint's hue (Xanthule, shot 19) but never its darkening (Shrike trim, shot 12): a dark
+        # tint must not dim the layer's reflectance.
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)
         for mode in ("0", "2"):
             with self.subTest(mode=mode):
@@ -285,7 +318,7 @@ class LayerBlendColorTests(unittest.TestCase):
                     tint_color=(.013, 0, .061), palette_channel=None, diffuse_export_path=None,
                     resolved_material={"authored_public_params": [{"name": "TintMode", "value": mode}]})
                 albedo, f0 = module._layer_color(importer, None, layer, None, 0)
-                self.assertEqual(f0, (.617, .617, .617))
+                self.assertAlmostEqual(max(f0), .617)
 
     def test_palette_follows_the_tint_mode_bits(self):
         # ApplyPaletteParams: tintDiffuse tints the Albedo, tintSpecular replaces the layer specular.

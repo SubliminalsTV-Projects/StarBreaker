@@ -44,7 +44,7 @@ from ..record_utils import (
     _resolved_submaterial_palette_color,
     _submaterial_texture_reference,
 )
-from .layer_blend_color import layer_tint_targets
+from .layer_blend_color import layer_tint_targets, tint_reflectance
 from .layer_blend_gloss import layer_gloss_factor, scale_palette_gloss
 from .layer_blend_wear import layer_wear_alpha
 from .types import LayerSurfaceSockets, SocketRef, StencilOverlaySockets
@@ -115,8 +115,8 @@ def _manifest_layer_finish(layer: LayerManifestEntry) -> dict[str, Any]:
     palette). The layer's TintMode (Layer.cfxb: Diffuse and Specular = 0, Diffuse only = 1, Specular
     only = 2) decides whether its tint reaches the albedo, and which of ApplyPaletteParams' tintDiffuse /
     tintSpecular bits the palette gets: the palette colour tints the albedo, the palette specular
-    replaces the layer specular. The layer tint never scales the reflectance (R11, withdrawn by Sub on
-    12-05 and again on 12-08).
+    replaces the layer specular. Without a palette specular, the layer tint brings its hue to the
+    reflectance (``tint_reflectance``).
     """
     tints_albedo, tints_reflectance = layer_tint_targets(layer)
     channel = (
@@ -127,7 +127,8 @@ def _manifest_layer_finish(layer: LayerManifestEntry) -> dict[str, Any]:
     palette_specular = channel is not None and tints_reflectance
     metallic = _layer_snapshot_float(layer, "metallic")
     specular = _layer_snapshot_triplet(layer, "specular")
-    # The layer tint never reaches the reflectance: Sub's ruling on R11, 12-05 and again 12-08.
+    if specular is not None and layer.tint_color is not None and tints_reflectance and not palette_specular:
+        specular = tuple(round(v, 6) for v in tint_reflectance(specular, layer.tint_color))
     return {
         "palette_channel": channel,
         "palette_tints_albedo": tints_albedo,

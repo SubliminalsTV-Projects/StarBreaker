@@ -241,16 +241,16 @@ class LayerDetailTests(unittest.TestCase):
 
     def test_hard_surface_tint_mode_picks_what_the_layer_tint_reaches(self) -> None:
         # Layer.cfxb TintMode: Diffuse and Specular = 0, Diffuse only = 1, Specular only = 2.
+        # A tint that reaches the reflectance brings its hue (tint_reflectance): (0.5, 0.25, 1) over 0.8.
         both = _manifest_layer_finish(self._hs_layer("Primary", "0", channel=None))
         self.assertEqual(both["tint_color"], (0.1, 0.1, 0.8))
-        self.assertEqual(both["specular_color"], (0.8, 0.8, 0.8))
+        self.assertEqual(both["specular_color"], (0.4, 0.2, 0.8))
         diffuse_only = _manifest_layer_finish(self._hs_layer("Primary", "1", channel=None))
         self.assertEqual(diffuse_only["tint_color"], (0.1, 0.1, 0.8))
         self.assertEqual(diffuse_only["specular_color"], (0.8, 0.8, 0.8))
         specular_only = _manifest_layer_finish(self._hs_layer("Primary", "2", channel=None))
         self.assertEqual(specular_only["tint_color"], (0.2, 0.4, 0.8))
-        # R11 withdrawn by Sub (12-05, 12-08): the layer tint never scales a metal's reflectance.
-        self.assertEqual(specular_only["specular_color"], (0.8, 0.8, 0.8))
+        self.assertEqual(specular_only["specular_color"], (0.4, 0.2, 0.8))
 
     def test_hard_surface_palette_follows_the_tint_mode_bits(self) -> None:
         # ApplyPaletteParams: tintDiffuse tints the albedo, tintSpecular replaces the layer specular.
@@ -268,8 +268,8 @@ class LayerDetailTests(unittest.TestCase):
         # Secondary runs LayerAttribs_ApplyTints: its own tint, no palette.
         secondary = _manifest_layer_finish(self._hs_layer("Secondary", "0", metallic=0.0))
         self.assertIsNone(secondary["palette_channel"])
-        self.assertEqual(secondary["specular_color"], (0.8, 0.8, 0.8))
-        self.assertAlmostEqual(secondary["specular_value"], 0.8)
+        self.assertEqual(secondary["specular_color"], (0.4, 0.2, 0.8))
+        self.assertAlmostEqual(secondary["specular_value"], (0.4 + 0.2 + 0.8) / 3)
 
     def test_hard_surface_palette_dielectric_takes_its_f0_from_the_palette(self) -> None:
         self.assertEqual(_manifest_layer_finish(self._hs_layer("Primary", "0", metallic=0.0))["specular_value"], 0.0)

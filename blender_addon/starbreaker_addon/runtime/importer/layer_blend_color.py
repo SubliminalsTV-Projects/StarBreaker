@@ -38,11 +38,33 @@ def layer_tint_targets(layer):
 
     Layer.cfxb declares the enum: Diffuse and Specular = 0, Diffuse only = 1, Specular only = 2. The
     shaders never branch on it; it decides what the engine folds into the layer's DiffRGB and which of
-    ApplyPaletteParams' tintDiffuse / tintSpecular bits it sets. The layer's own tint never scales its
-    reflectance (R11, withdrawn by Sub twice: 12-05 and 12-08).
+    ApplyPaletteParams' tintDiffuse / tintSpecular bits it sets. Where it tints the reflectance, the
+    tint brings its hue only (:func:`tint_reflectance`).
     """
     mode = layer_tint_mode(layer)
     return mode != 2, mode != 1
+
+
+def tint_reflectance(specular, tint):
+    """The layer's SpecRGB with its tint folded in: the tint's hue at the layer's own reflectance.
+
+    The engine folds the tint into SpecRGB on the CPU (``UnpackLayer`` only multiplies by SpecRGB), so
+    the fold is not in the shaders. Chosen from the references (tower, 12-08): Xanthule (shot 19) needs
+    the tint's hue, gold plates under a gold tint, while Shrike's trim (shot 12) needs a near-black
+    neutral tint to leave the reflectance as it is, so neither no fold nor a full multiply fits. To be
+    confirmed by the Xanthule Tahn shot, whose navy-tinted metal this predicts bright navy.
+
+    The tint is divided by its Rec.709 luminance, so a neutral tint changes nothing; a channel the hue
+    pushes past the layer's brightest channel scales the colour back down to it.
+    """
+    s = [float(v) for v in specular[:3]]
+    t = [float(v) for v in tint[:3]]
+    luminance = .2126 * t[0] + .7152 * t[1] + .0722 * t[2]
+    if luminance <= 0.0:
+        return tuple(s)
+    out = [a * b / luminance for a, b in zip(s, t)]
+    peak, cap = max(out), max(s)
+    return tuple(v * cap / peak for v in out) if peak > cap else tuple(out)
 
 
 def _connect(node, target, value):
@@ -77,7 +99,8 @@ def _layer_color(importer, nodes, layer, palette, row, hal_shift=None):
     tints_albedo, tints_reflectance = layer_tint_targets(layer)
     tint = layer.tint_color if layer.tint_color is not None else (1.0, 1.0, 1.0)
     color = _color_mix(nodes, 1.0, diffuse, tint if tints_albedo else (1.0, 1.0, 1.0), multiply=True)
-    # The layer tint never reaches the reflectance: Sub's ruling on R11, 12-05 and again 12-08.
+    if tints_reflectance and layer.tint_color is not None:
+        specular = tint_reflectance(specular, layer.tint_color)
     palette_specular = None
     if layer.palette_channel is not None and palette is not None:
         # ApplyPaletteParams: tintDiffuse tints the Albedo; tintSpecular replaces the layer specular.
