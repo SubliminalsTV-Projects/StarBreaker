@@ -15,7 +15,11 @@ sys.path.insert(0, str(ADDON_ROOT))
 from starbreaker_addon.manifest import InteriorContainerRecord, LightRecord, LightState, MaterialSidecar, PackageBundle, SceneInstanceRecord, SceneManifest, TextureReference, infer_export_root
 
 
-_STARBREAKER_BIN = STARBREAKER_ROOT / "target/debug/starbreaker"
+# the CLI as cargo builds it, debug or release (starbreaker.exe on Windows)
+_STARBREAKER_BIN = next(
+    (p for p in (STARBREAKER_ROOT / "target" / b / n for b in ("debug", "release") for n in ("starbreaker", "starbreaker.exe")) if p.is_file()),
+    STARBREAKER_ROOT / "target/debug/starbreaker",
+)
 
 
 def _existing_path(*candidates: str) -> "Path":
@@ -33,7 +37,7 @@ def _ensure_argo_mole_exported() -> None:
     if not _STARBREAKER_BIN.is_file():
         return
     subprocess.run(
-        [str(_STARBREAKER_BIN), "entity", "export", "ARGO MOLE", str(REPO_ROOT / "ships"), "--kind", "decomposed", "--lod", "0"],
+        [str(_STARBREAKER_BIN), "entity", "export", "argo_mole", str(REPO_ROOT / "ships"), "--kind", "decomposed", "--lod", "0", "--mip", "0"],
         check=False,
         capture_output=True,
     )
@@ -86,7 +90,8 @@ class ManifestTests(unittest.TestCase):
         second = package.load_material_sidecar("Data/Objects/Spaceships/Ships/ARGO/MOLE/argo_mole_interior_TEX0.materials.json")
         self.assertIs(sidecar, second)
 
-        cargo_pod = package.resolve_path("Data/Objects/Spaceships/Ships/misc/Prospector/MISC_Prospector_Cargo_Pod_Collapsed_LOD0.glb")
+        # mesh assets are exported as .blend libraries (scene.json mesh_asset), no longer .glb
+        cargo_pod = package.resolve_path("Data/Objects/Spaceships/Ships/misc/Prospector/MISC_Prospector_Cargo_Pod_Collapsed_LOD0.blend")
         self.assertIsNotNone(cargo_pod)
         self.assertTrue(cargo_pod.is_file())
 
@@ -344,6 +349,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(texture.alpha_semantic, "smoothness")
         self.assertEqual(texture.alpha_channel, "a")
 
+    @_requires_argo_fixture
     def test_layer_manifest_preserves_texture_slots(self) -> None:
         component = MaterialSidecar.from_file(COMPONENT_MASTER)
         layered = next(

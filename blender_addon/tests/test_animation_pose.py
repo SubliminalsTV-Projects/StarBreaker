@@ -144,11 +144,16 @@ def _load_package_ops() -> types.ModuleType:
     spec.loader.exec_module(constants)
     sys.modules["sb_anim_test_runtime.constants"] = constants
 
-    source = (ADDON_ROOT / "runtime" / "package_ops.py").read_text()
+    record_utils_stub = types.ModuleType("sb_anim_test_runtime.record_utils")
+    record_utils_stub.material_glow_to_linear = lambda glow: 400.0 * glow * glow
+    sys.modules["sb_anim_test_runtime.record_utils"] = record_utils_stub
+
+    source = (ADDON_ROOT / "runtime" / "package_ops.py").read_text(encoding="utf-8")
     source = source.replace("from ..manifest import", "from sb_anim_test_addon.manifest import")
     source = source.replace("from ..palette import", "from sb_anim_test_addon.palette import")
     source = source.replace("from .constants import", "from sb_anim_test_runtime.constants import")
     source = source.replace("from .validators import", "from sb_anim_test_runtime.validators import")
+    source = source.replace("from .record_utils import", "from sb_anim_test_runtime.record_utils import")
     source = source.replace(
         "from .importer import PackageImporter",
         "from sb_anim_test_runtime.importer import PackageImporter",

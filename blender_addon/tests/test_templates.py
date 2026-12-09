@@ -26,7 +26,11 @@ from starbreaker_addon.templates import (
 ARGO_EXTERIOR = REPO_ROOT / "ships/Data/Objects/Spaceships/Ships/ARGO/MOLE/argo_mole_exterior_TEX0.materials.json"
 ARGO_INTERIOR = REPO_ROOT / "ships/Data/Objects/Spaceships/Ships/ARGO/MOLE/argo_mole_coramor_TEX0.materials.json"
 COMPONENT_MASTER = REPO_ROOT / "ships/Data/Materials/vehicles/components/component_master_01_TEX0.materials.json"
-_STARBREAKER_BIN = STARBREAKER_ROOT / "target/debug/starbreaker"
+# the CLI as cargo builds it, debug or release (starbreaker.exe on Windows)
+_STARBREAKER_BIN = next(
+    (p for p in (STARBREAKER_ROOT / "target" / b / n for b in ("debug", "release") for n in ("starbreaker", "starbreaker.exe")) if p.is_file()),
+    STARBREAKER_ROOT / "target/debug/starbreaker",
+)
 
 
 def _ensure_argo_mole_exported() -> None:
@@ -36,7 +40,7 @@ def _ensure_argo_mole_exported() -> None:
     if not _STARBREAKER_BIN.is_file():
         return  # binary not present; tests will skip naturally
     subprocess.run(
-        [str(_STARBREAKER_BIN), "entity", "export", "ARGO MOLE", str(REPO_ROOT / "ships"), "--kind", "decomposed", "--lod", "0"],
+        [str(_STARBREAKER_BIN), "entity", "export", "argo_mole", str(REPO_ROOT / "ships"), "--kind", "decomposed", "--lod", "0", "--mip", "0"],
         check=False,
         capture_output=True,
     )
@@ -86,7 +90,8 @@ class TemplateTests(unittest.TestCase):
     def test_fixture_submaterials_map_to_expected_template_families(self) -> None:
         exterior = MaterialSidecar.from_file(ARGO_EXTERIOR)
         pom = next(submaterial for submaterial in exterior.submaterials if submaterial.submaterial_name == "pom_decals")
-        self.assertEqual(template_plan_for_submaterial(pom).template_key, "decal_stencil")
+        # an Illum POM decal sheet (MtlFlags 0x230000a0 carries 0x20000000) draws no colour: 00d94fe1
+        self.assertEqual(template_plan_for_submaterial(pom).template_key, "nodraw")
 
         interior = MaterialSidecar.from_file(ARGO_INTERIOR)
         screen = next(submaterial for submaterial in interior.submaterials if submaterial.shader_family == "DisplayScreen")
@@ -210,6 +215,10 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(livery_decal.activation_reason, "missing_base_color_texture")
         self.assertEqual(template_plan_for_submaterial(livery_decal).template_key, "nodraw")
 
+    @unittest.skipUnless(
+        ARGO_EXTERIOR.is_file() and ARGO_INTERIOR.is_file() and COMPONENT_MASTER.is_file(),
+        "ARGO MOLE fixtures not present; skipping fixture-dependent template test",
+    )
     def test_representative_textures_pick_exportable_maps(self) -> None:
         component = MaterialSidecar.from_file(COMPONENT_MASTER)
         hard_surface = next(submaterial for submaterial in component.submaterials if submaterial.shader_family == "HardSurface")
@@ -258,6 +267,10 @@ class TemplateTests(unittest.TestCase):
         no_macro = SubmaterialRecord(**{**record.__dict__, "texture_slots": record.texture_slots[:2]})
         self.assertIsNone(representative_textures(no_macro)["normal"])
 
+    @unittest.skipUnless(
+        ARGO_EXTERIOR.is_file() and ARGO_INTERIOR.is_file() and COMPONENT_MASTER.is_file(),
+        "ARGO MOLE fixtures not present; skipping fixture-dependent template test",
+    )
     def test_smoothness_texture_reference_falls_back_to_layer_texture_slots(self) -> None:
         component = MaterialSidecar.from_file(COMPONENT_MASTER)
         layered_hard_surface = next(

@@ -163,7 +163,8 @@ class PaletteTests(unittest.TestCase):
             palette_finish_specular(palette, "primary"),
             (0.04373502731323242, 0.04373502731323242, 0.04373502731323242),
         )
-        self.assertIsNone(palette_finish_glossiness(palette, "primary"))
+        # the record's entryA glossiness="255" (tintpalettes/brand/argo/mole), carried as 1.0
+        self.assertEqual(palette_finish_glossiness(palette, "primary"), 1.0)
 
     def test_palette_finish_glossiness_factor_normalizes_raw_datacore_scale(self) -> None:
         palette = PaletteRecord.from_value(
