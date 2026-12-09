@@ -26,7 +26,7 @@ use starbreaker_p4k::MappedP4k;
 use crate::mtl;
 
 use super::datacore_path_to_p4k;
-use super::finish_geometry::{component_geometry_path, own_geometry_path, resolve_finish_geometry};
+use super::finish_geometry::{component_geometry_path, finish_material, own_geometry_path, resolve_finish_geometry};
 use super::palette::{
     extract_subgeometry_palette, geometry_own_material_path, get_value_array, get_value_field, get_value_string, try_load_mtl,
 };
@@ -141,7 +141,10 @@ pub(crate) fn selector_tag(tags: &str) -> Option<&str> {
 /// AttachDef.Tags `@Tag`, a hull paint) or, with no paint equipped, from the
 /// record's own `geometryTags` ([`own_geometry_tag`], a weapon colourway). The
 /// matched node's palette and material replace the originals; with no tag, or
-/// no node it names, the originals stay.
+/// no node it names, the originals stay. A colourway drawn from its own geometry
+/// file (a finish `.cdf`: the base's parts in its material, plus parts of its
+/// own) takes that file's material for the base's parts, and its palette the
+/// variant's `paints.json` id, so the package shows the finish's own parts with it.
 pub(crate) fn resolve_paint_override(
     db: &Database,
     p4k: &MappedP4k,
@@ -154,7 +157,7 @@ pub(crate) fn resolve_paint_override(
         .children
         .iter()
         .find(|c| c.item_port_name.to_lowercase().contains("paint"));
-    let (tag, source_name) = match paint_node {
+    let (tag, source_name, palette_name) = match paint_node {
         Some(paint_node) => {
             let tags = db
                 .compile_path::<String>(
@@ -170,14 +173,15 @@ pub(crate) fn resolve_paint_override(
                 return (default_palette, default_mtl);
             };
             log::info!("  paint '{}' selects tag '{paint_tag}'", paint_node.entity_name);
-            (paint_tag.to_owned(), paint_node.entity_name.clone())
+            (paint_tag.to_owned(), paint_node.entity_name.clone(), paint_node.entity_name.clone())
         }
         None => {
             let Some(tag) = own_geometry_tag(db, entity_record) else {
                 return (default_palette, default_mtl);
             };
             log::info!("  '{}' selects its own geometry tag '{tag}'", root_node.entity_name);
-            (tag, root_node.entity_name.clone())
+            let palette_name = paint_variant_ids(&tag).1;
+            (tag, root_node.entity_name.clone(), palette_name)
         }
     };
 
@@ -190,7 +194,7 @@ pub(crate) fn resolve_paint_override(
 
     let palette = node
         .palette_holder
-        .and_then(|holder| extract_subgeometry_palette(holder, Some(source_name.clone())));
+        .and_then(|holder| extract_subgeometry_palette(holder, Some(palette_name)));
     if let Some(p) = &palette {
         log::info!(
             "  paint palette: primary=[{:.2},{:.2},{:.2}] secondary=[{:.2},{:.2},{:.2}]",
@@ -198,11 +202,12 @@ pub(crate) fn resolve_paint_override(
         );
     }
 
-    let geometry_own_material = components
-        .iter()
-        .find_map(component_geometry_path)
-        .and_then(|geometry| geometry_own_material_path(p4k, geometry));
-    let material_path = node_material_path(&node, geometry_own_material.as_deref());
+    let base_geometry = components.iter().find_map(component_geometry_path);
+    let geometry_own_material = base_geometry.and_then(|geometry| geometry_own_material_path(p4k, geometry));
+    let material_path = node_material_path(&node, geometry_own_material.as_deref()).or_else(|| {
+        let (base, own) = (base_geometry?, node.geometry_path.as_deref()?);
+        finish_material(p4k, base, own)
+    });
     let override_info = mtl::PaintOverrideInfo {
         paint_item_name: source_name,
         subgeometry_tag: node.tag.to_string(),
@@ -543,4 +548,18 @@ mod tests {
         assert_eq!(selector_tag("  "), None);
     }
 
+    /// A colourway drawn from its own finish file (behr_smg_ballistic_01_iae2501)
+    /// shows its own parts only when the root's palette carries the variant's
+    /// `paints.json` id: the root palette a record's own tag selects is named
+    /// by the tag's canonical id, the same id its paint variant lists.
+    #[test]
+    fn an_own_tag_root_palette_carries_its_paint_variant_id() {
+        let c = component(vec![sub_geometry_with_file("IAE2501", "gun/cosmetics/gun_store_01.cdf")], vec![]);
+        let variants = paint_variants_from_components(std::slice::from_ref(&c), &HashMap::new(), None);
+        let node = find_tagged_paint_node(&c, selector_tag("IAE2501").unwrap()).unwrap();
+        assert_eq!(node.geometry_path.as_deref(), Some("gun/cosmetics/gun_store_01.cdf"), "the finish file");
+        let root = node.palette_holder.and_then(|h| extract_subgeometry_palette(h, Some(paint_variant_ids(node.tag).1))).unwrap();
+        let id = root.source_name.map(|name| format!("palette/{name}"));
+        assert_eq!(id, variants[0].palette_id, "the package palette id is palette/<source name>");
+    }
 }

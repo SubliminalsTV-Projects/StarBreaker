@@ -79,6 +79,9 @@ def import_package(
     importer = PackageImporter(context, package, progress_callback=progress_callback)
     with _suspend_heavy_viewports(context):
         root = importer.import_scene(prefer_cycles=prefer_cycles, palette_id=palette_id)
+    if getattr(package, "paints", None):
+        # The root's finish (a record's own colourway) shows its own parts only.
+        _show_finish_parts(package, root, _string_prop(root, PROP_PALETTE_ID))
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
     return root

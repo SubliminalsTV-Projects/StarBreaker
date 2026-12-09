@@ -365,6 +365,49 @@ class PackageOpsTests(unittest.TestCase):
             [("import", str(Path("/tmp/vulture/scene.json")), False, "palette/test")],
         )
 
+    def test_import_package_shows_only_the_root_finishs_parts(self) -> None:
+        # behr_smg_ballistic_01_iae2501 is drawn from its own finish file: the root's
+        # palette is its paints.json id, so its own part shows and no other finish's.
+        @contextmanager
+        def _no_suspend(_context):
+            yield
+
+        package_root = FakeObject("StarBreaker P8-SC", starbreaker_palette_id="palette/iae2501")
+        package_root.type = "EMPTY"
+        parts = {}
+        for entity in ("IAE2501:bsmg_fps_behr_p8sc_store_01_geo_a", "Store02:bsmg_fps_behr_p8sc_store_02_geo_a"):
+            anchor = FakeObject(entity, starbreaker_instance_json=json.dumps({"entity_name": entity}))
+            anchor.type = "EMPTY"
+            anchor.parent = package_root
+            package_root.children.append(anchor)
+            parts[entity] = anchor
+        package = types.SimpleNamespace(
+            scene_path=Path("/tmp/p8sc/scene.json"),
+            paints={
+                "palette/iae2501": types.SimpleNamespace(extra_parts=("IAE2501:bsmg_fps_behr_p8sc_store_01_geo_a",)),
+                "palette/store02": types.SimpleNamespace(extra_parts=("Store02:bsmg_fps_behr_p8sc_store_02_geo_a",)),
+            },
+        )
+        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
+
+        class _Importer(importer_stub.PackageImporter):
+            def import_scene(self, prefer_cycles=True, palette_id=None):
+                return package_root
+
+        from unittest.mock import patch
+
+        context = types.SimpleNamespace(scene=types.SimpleNamespace(render=types.SimpleNamespace(engine="CYCLES")))
+        with (
+            patch.object(self.package_ops, "_remove_existing_package_instances", lambda _path: 0),
+            patch.object(self.package_ops, "_suspend_heavy_viewports", _no_suspend),
+            patch.object(self.package_ops, "PackageBundle", types.SimpleNamespace(load=lambda _path: package)),
+            patch.object(importer_stub, "PackageImporter", _Importer),
+        ):
+            self.package_ops.import_package(context, "/tmp/p8sc/scene.json", prefer_cycles=False)
+
+        self.assertFalse(parts["IAE2501:bsmg_fps_behr_p8sc_store_01_geo_a"].hide_render)
+        self.assertTrue(parts["Store02:bsmg_fps_behr_p8sc_store_02_geo_a"].hide_render)
+
     def test_import_package_removes_unmodified_blender_startup_cube(self) -> None:
         @contextmanager
         def _no_suspend(_context):

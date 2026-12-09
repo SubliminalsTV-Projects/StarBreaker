@@ -9,7 +9,8 @@
 //!   component's own ([`component_geometry_path`]).
 //! - [`variant_look`]: what that file changes against the base's parts — the
 //!   material it gives the parts both share, and the parts only it binds.
-//! - [`resolve_finish_geometry`]: applies that to the paint variants at export.
+//! - [`resolve_finish_geometry`]: applies that to the paint variants at export;
+//!   [`finish_material`]: the material alone, for the root a record's own tag selects.
 //! - [`finish_part_payloads`]: the extra parts as child payloads on their bones,
 //!   each moved into its bone's frame at its CDF pose (`pose_in_bone_frame`).
 
@@ -85,6 +86,15 @@ fn part_entity_name(tag: &str, path: &str) -> String {
     let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
     format!("{tag}:{stem}")
+}
+
+/// The material a finish's own geometry file binds to the parts the base
+/// shares ([`VariantLook::material`]), as a P4k path with forward slashes;
+/// `None` when it binds the base's, or a file fails to load.
+pub(crate) fn finish_material(p4k: &MappedP4k, base_geometry: &str, own: &str) -> Option<String> {
+    let base = resolve_geometry_files(p4k, base_geometry).ok()?;
+    let finish = resolve_geometry_files(p4k, own).ok()?;
+    variant_look(&base.parts, &finish.parts).material.map(|m| datacore_path_to_p4k(&m).replace('\\', "/"))
 }
 
 /// Fill in each variant drawn from its own geometry file: the material it
