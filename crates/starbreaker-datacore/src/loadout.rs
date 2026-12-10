@@ -492,6 +492,56 @@ fn resolve_sub_geometry(idx: &EntityIndex, children: &mut [LoadoutNode]) {
     }
 }
 
+/// A record's own model tag: `SCItemWeaponComponentParams.geometryTags`, the
+/// tag a weapon colourway selects its look by (`Gold01` on
+/// `klwe_sniper_energy_01_gold01`). No other component carries the field.
+/// `None` when empty.
+fn own_model_tag(db: &Database, record: &Record) -> Option<String> {
+    let compiled = db
+        .compile_path::<String>(record.struct_id(), "Components[SCItemWeaponComponentParams].geometryTags")
+        .ok()?;
+    let tag = db.query_single::<String>(&compiled, record).ok().flatten()?;
+    Some(tag.trim().to_owned()).filter(|t| !t.is_empty())
+}
+
+/// `SGeometryResourceParams.inheritModelTagFromHost`: the item takes the model
+/// tag of the item it is attached to.
+fn inherits_host_model_tag(db: &Database, record: &Record) -> bool {
+    db.compile_path::<bool>(record.struct_id(), "Components[SGeometryResourceParams].inheritModelTagFromHost")
+        .ok()
+        .and_then(|c| db.query_single::<bool>(&c, record).ok().flatten())
+        .unwrap_or(false)
+}
+
+/// The SubGeometry variant a model tag names: the one whose whole tag is it.
+fn host_model_tag_variant<'v>(variants: &'v [SubGeometryVariant], tag: &str) -> Option<&'v SubGeometryVariant> {
+    let wanted = selector_tokens(tag);
+    variants.iter().find(|v| !wanted.is_empty() && selector_tokens(&v.tag) == wanted)
+}
+
+/// Post-pass: a child that inherits its host's model tag
+/// (`inheritModelTagFromHost`) draws its own SubGeometry node of that tag, as
+/// the gold scope of `klwe_sniper_energy_01_gold01` takes the optic's `Gold01`
+/// node. With no such node the child keeps its own look. A child's model tag,
+/// inherited or its own, is the host tag of its children in turn.
+fn apply_host_model_tag(db: &Database, host_tag: Option<&str>, children: &mut [LoadoutNode]) {
+    for child in children.iter_mut() {
+        let inherits = inherits_host_model_tag(db, &child.record);
+        let tag = if inherits { host_tag.map(str::to_owned) } else { own_model_tag(db, &child.record) };
+        if inherits
+            && let Some(tag) = tag.as_deref()
+            && let Some(v) = host_model_tag_variant(&sub_geometry_variants(db, &child.record), tag)
+        {
+            log::info!("  model tag: {} inherits '{tag}' -> {} {}", child.entity_name, v.geometry_path, v.material_path);
+            child.geometry_path = Some(v.geometry_path.clone());
+            if !v.material_path.is_empty() {
+                child.material_path = Some(v.material_path.clone());
+            }
+        }
+        apply_host_model_tag(db, tag.as_deref(), &mut child.children);
+    }
+}
+
 fn should_attempt_sub_geometry_resolution(
     geometry_path: Option<&str>,
     variants: &[SubGeometryVariant],
@@ -669,6 +719,7 @@ pub fn resolve_loadout_indexed(idx: &EntityIndex, record: &Record) -> LoadoutTre
     let mut children = children;
     apply_port_info(idx.db, record, &mut children);
     resolve_sub_geometry(idx, &mut children);
+    apply_host_model_tag(idx.db, own_model_tag(idx.db, record).as_deref(), &mut children);
 
     fn count_all(nodes: &[LoadoutNode]) -> (usize, usize) {
         let mut total = 0;
@@ -732,6 +783,7 @@ pub fn resolve_manual_loadout_indexed(
     let mut nodes = manual_loadout_nodes(idx, entries, 0);
     apply_port_info(idx.db, parent, &mut nodes);
     resolve_sub_geometry(idx, &mut nodes);
+    apply_host_model_tag(idx.db, own_model_tag(idx.db, parent).as_deref(), &mut nodes);
     nodes
 }
 
@@ -944,6 +996,23 @@ mod tests {
         let wear = |tag: &str| variants.iter().find(|v| v.tag == tag).map(|v| v.wear);
         assert_eq!(wear("male"), Some(Some(0.15)));
         assert_eq!(wear("female"), Some(None));
+    }
+
+    #[test]
+    fn a_host_model_tag_names_the_variant_with_that_whole_tag() {
+        let v = |tag: &str, mtl: &str| SubGeometryVariant {
+            tag: tag.into(),
+            geometry_path: "optc_s04_klwe_01.cgf".into(),
+            material_path: mtl.into(),
+            deformer_type: String::new(),
+            wear: None,
+        };
+        let variants = vec![v("tabledisplay", ""), v("black01", "black_01.mtl"), v("gold01", "gold_01.mtl")];
+        assert_eq!(host_model_tag_variant(&variants, "Gold01").unwrap().material_path, "gold_01.mtl");
+        assert!(host_model_tag_variant(&variants, "Tan01").is_none());
+        assert!(host_model_tag_variant(&variants, "").is_none());
+        // A tag is matched whole, never as a token of a longer one.
+        assert!(host_model_tag_variant(&[v("gold01 tabledisplay", "x.mtl")], "Gold01").is_none());
     }
 
     #[test]

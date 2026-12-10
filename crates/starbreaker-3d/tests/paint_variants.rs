@@ -118,3 +118,23 @@ fn finishes_with_their_own_geometry_bring_its_material_and_parts() {
     let camo = find("Camo01");
     assert!(camo.extra_parts.is_empty(), "a finish on the base's geometry adds no parts: {:?}", camo.extra_parts);
 }
+
+/// A default attachment that inherits its host's model tag
+/// (`inheritModelTagFromHost`) draws its own node of that tag: the
+/// `Gold01` sniper's scope is the gold optic, the base sniper's the plain one.
+#[test]
+fn attachments_inherit_the_weapon_model_tag() {
+    let Some(p4k) = p4k() else { return };
+    let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+    let db = Database::from_bytes(&dcb).unwrap();
+    let index = EntityIndex::new(&db);
+    let optic_material = |weapon: &str| {
+        let tree = resolve_loadout(&db, index.find_record(weapon).unwrap());
+        let optic = tree.root.children.iter().find(|c| c.entity_name.eq_ignore_ascii_case("klwe_optics_disp_x8_s3"))
+            .unwrap_or_else(|| panic!("{weapon} has no default klwe optic"));
+        optic.material_path.clone().unwrap_or_default().to_ascii_lowercase()
+    };
+    assert!(optic_material("klwe_sniper_energy_01_gold01").ends_with("optc_s04_klwe_01_mat_gold_01.mtl"));
+    assert!(optic_material("klwe_sniper_energy_01_black02").ends_with("optc_s04_klwe_01_mat_black_02.mtl"));
+    assert!(!optic_material("klwe_sniper_energy_01").contains("gold"));
+}
