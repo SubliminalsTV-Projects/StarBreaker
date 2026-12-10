@@ -128,13 +128,19 @@ fn attachments_inherit_the_weapon_model_tag() {
     let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
     let db = Database::from_bytes(&dcb).unwrap();
     let index = EntityIndex::new(&db);
-    let optic_material = |weapon: &str| {
+    let optic = |weapon: &str| {
         let tree = resolve_loadout(&db, index.find_record(weapon).unwrap());
         let optic = tree.root.children.iter().find(|c| c.entity_name.eq_ignore_ascii_case("klwe_optics_disp_x8_s3"))
             .unwrap_or_else(|| panic!("{weapon} has no default klwe optic"));
-        optic.material_path.clone().unwrap_or_default().to_ascii_lowercase()
+        (optic.material_path.clone().unwrap_or_default().to_ascii_lowercase(), optic.model_tag.clone())
     };
-    assert!(optic_material("klwe_sniper_energy_01_gold01").ends_with("optc_s04_klwe_01_mat_gold_01.mtl"));
-    assert!(optic_material("klwe_sniper_energy_01_black02").ends_with("optc_s04_klwe_01_mat_black_02.mtl"));
-    assert!(!optic_material("klwe_sniper_energy_01").contains("gold"));
+    let (gold, tag) = optic("klwe_sniper_energy_01_gold01");
+    assert!(gold.ends_with("optc_s04_klwe_01_mat_gold_01.mtl") && tag.as_deref() == Some("Gold01"), "{gold} {tag:?}");
+    assert!(optic("klwe_sniper_energy_01_black02").0.ends_with("optc_s04_klwe_01_mat_black_02.mtl"));
+    // Tan01's node names no material, only a palette: the scope keeps the one
+    // its geometry draws with and carries the tag its palette is drawn from.
+    let (tan, tag) = optic("klwe_sniper_energy_01_tan01");
+    assert!(tan.is_empty() && tag.as_deref() == Some("Tan01"), "{tan} {tag:?}");
+    let (base, tag) = optic("klwe_sniper_energy_01");
+    assert!(!base.contains("gold") && tag.is_none(), "{base} {tag:?}");
 }

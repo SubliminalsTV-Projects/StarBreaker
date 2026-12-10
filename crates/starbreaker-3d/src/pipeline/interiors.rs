@@ -2060,6 +2060,7 @@ mod tests {
             geometry_path: None,
             material_path: None,
             allows_child_object_containers: true,
+            model_tag: None,
             children: Vec::new(),
         };
 
@@ -2105,6 +2106,7 @@ mod tests {
             geometry_path: Some("Objects/Spaceships/Ships/MISC/Hull_C/Interior_Rooms/Walkway_Rigged/Hull_C_Int_CentralWalkway.cdf".to_string()),
             material_path: None,
             allows_child_object_containers: true,
+            model_tag: None,
             children: Vec::new(),
         };
 

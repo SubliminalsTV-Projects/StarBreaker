@@ -958,6 +958,7 @@ mod tests {
             geometry_path: has_geometry.then(|| format!("Data/Objects/{entity_name}.skin")),
             material_path: has_geometry.then(|| format!("Data/Objects/{entity_name}.mtl")),
             allows_child_object_containers: true,
+            model_tag: None,
             children,
         }
     }

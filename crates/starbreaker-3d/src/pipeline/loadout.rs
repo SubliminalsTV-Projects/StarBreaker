@@ -224,6 +224,7 @@ pub fn resolve_loadout_meshes(
                             Some(wheel.material_path.clone())
                         },
                         allows_child_object_containers: false,
+                        model_tag: None,
                         children: Vec::new(),
                     });
                 }
@@ -248,6 +249,7 @@ pub fn resolve_loadout_meshes(
                     Some(part.material_path.clone())
                 },
                 allows_child_object_containers: false,
+                model_tag: None,
                 children: part_children,
             });
         }
@@ -268,6 +270,7 @@ pub fn resolve_loadout_meshes(
         geometry_path: Some(geometry_path),
         material_path: Some(material_path),
         allows_child_object_containers: true,
+        model_tag: None,
         children,
     })
 }
@@ -317,6 +320,7 @@ pub(crate) fn resolve_children(
                     geometry_path: None,
                     material_path: node.material_path.clone(),
                     allows_child_object_containers: true,
+                    model_tag: node.model_tag.clone(),
                     children: Vec::new(),
                 };
             }
@@ -341,6 +345,7 @@ pub(crate) fn resolve_children(
                     geometry_path: None,
                     material_path: node.material_path.clone(),
                     allows_child_object_containers: true,
+                    model_tag: node.model_tag.clone(),
                     children: Vec::new(),
                 };
             }
@@ -363,6 +368,7 @@ pub(crate) fn resolve_children(
                     geometry_path: None,
                     material_path: node.material_path.clone(),
                     allows_child_object_containers: true,
+                    model_tag: node.model_tag.clone(),
                     children,
                 };
             };
@@ -420,6 +426,7 @@ pub(crate) fn resolve_children(
                 geometry_path: Some(geom_path.clone()),
                 material_path: node.material_path.clone(),
                 allows_child_object_containers: true,
+                model_tag: node.model_tag.clone(),
                 children,
             }
         })

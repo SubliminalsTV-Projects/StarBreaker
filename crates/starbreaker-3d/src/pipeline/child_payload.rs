@@ -120,7 +120,13 @@ pub(crate) fn load_child_mesh(
                 bones,
                 skeleton_source_path,
             )| {
-                let resolved_palette = palette.or_else(|| query_tint_palette(db, &child.record));
+                // An inherited model tag's node palette comes before the entity's own.
+                let resolved_palette = child
+                    .model_tag
+                    .as_deref()
+                    .and_then(|tag| super::palette::query_geometry_variant_palette(db, &child.record, tag))
+                    .or(palette)
+                    .or_else(|| query_tint_palette(db, &child.record));
                 (
                     mesh,
                     mtl,
@@ -147,6 +153,7 @@ pub(crate) struct ChildPayloadCacheKey {
     pub(crate) record_id: starbreaker_datacore::types::CigGuid,
     pub(crate) geometry_path: Option<String>,
     pub(crate) material_path: Option<String>,
+    pub(crate) model_tag: Option<String>,
 }
 
 #[derive(Clone)]
@@ -240,6 +247,7 @@ pub(crate) fn build_child_payload_cache_key(child: &crate::types::ResolvedNode) 
         record_id: child.record.id,
         geometry_path: child.geometry_path.clone(),
         material_path: child.material_path.clone(),
+        model_tag: child.model_tag.clone(),
     }
 }
 

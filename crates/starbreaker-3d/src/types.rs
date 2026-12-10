@@ -732,6 +732,9 @@ pub struct ResolvedNode {
     /// geometry, but they are not standalone entity records and must not trigger
     /// child object-container discovery.
     pub allows_child_object_containers: bool,
+    /// The host model tag this entity inherits (`LoadoutNode::model_tag`):
+    /// its palette is the one of its SubGeometry node of that tag.
+    pub model_tag: Option<String>,
     /// Children in the loadout.
     pub children: Vec<ResolvedNode>,
 }
@@ -755,6 +758,7 @@ impl ResolvedNode {
             geometry_path: self.geometry_path.clone(),
             material_path: self.material_path.clone(),
             allows_child_object_containers: self.allows_child_object_containers,
+            model_tag: self.model_tag.clone(),
             children: Vec::new(), // Children handled separately
         }
     }
@@ -776,6 +780,7 @@ impl ResolvedNode {
             geometry_path: self.geometry_path.clone(),
             material_path: self.material_path.clone(),
             allows_child_object_containers: self.allows_child_object_containers,
+            model_tag: self.model_tag.clone(),
             children: Vec::new(),
         }
     }

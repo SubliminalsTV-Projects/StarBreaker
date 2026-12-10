@@ -160,6 +160,7 @@ pub(crate) fn extract_animated_interior_children(
                 geometry_path: Some(geometry_path.clone()),
                 material_path: material_path.clone(),
                 allows_child_object_containers: false,
+                model_tag: None,
                 children: Vec::new(),
             };
             load_child_payload_asset(&node, db, p4k, opts, opts.material_mode, None)

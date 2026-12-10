@@ -104,6 +104,7 @@ pub(super) fn node(record: Record, name: &str) -> LoadoutNode {
         port_tags: String::new(),
         geometry_path: Some(GEOMETRY.into()),
         material_path: Some(MATERIAL.into()),
+        model_tag: None,
         children: vec![],
     }
 }

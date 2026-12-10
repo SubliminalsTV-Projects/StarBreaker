@@ -37,6 +37,10 @@ pub struct LoadoutNode {
     pub geometry_path: Option<String>,
     /// Material file path from SGeometryResourceParams, if present.
     pub material_path: Option<String>,
+    /// The host's model tag this item inherits (`inheritModelTagFromHost`)
+    /// and has a SubGeometry node of: that node's geometry and material are
+    /// already in the paths above; its palette is the item's palette.
+    pub model_tag: Option<String>,
     /// Child loadout entries (one level for now).
     pub children: Vec<LoadoutNode>,
 }
@@ -522,7 +526,9 @@ fn host_model_tag_variant<'v>(variants: &'v [SubGeometryVariant], tag: &str) -> 
 /// Post-pass: a child that inherits its host's model tag
 /// (`inheritModelTagFromHost`) draws its own SubGeometry node of that tag, as
 /// the gold scope of `klwe_sniper_energy_01_gold01` takes the optic's `Gold01`
-/// node. With no such node the child keeps its own look. A child's model tag,
+/// node (a node may name a material, a palette or both; the palette is the
+/// exporter's, from [`LoadoutNode::model_tag`]). With no such node the child
+/// keeps its own look. A child's model tag,
 /// inherited or its own, is the host tag of its children in turn.
 fn apply_host_model_tag(db: &Database, host_tag: Option<&str>, children: &mut [LoadoutNode]) {
     for child in children.iter_mut() {
@@ -537,6 +543,7 @@ fn apply_host_model_tag(db: &Database, host_tag: Option<&str>, children: &mut [L
             if !v.material_path.is_empty() {
                 child.material_path = Some(v.material_path.clone());
             }
+            child.model_tag = Some(tag.to_owned());
         }
         apply_host_model_tag(db, tag.as_deref(), &mut child.children);
     }
@@ -752,6 +759,7 @@ pub fn resolve_loadout_indexed(idx: &EntityIndex, record: &Record) -> LoadoutTre
             port_tags: String::new(),
             geometry_path,
             material_path,
+            model_tag: None,
             children,
         },
     }
@@ -834,6 +842,7 @@ fn manual_loadout_nodes(
             port_tags: String::new(),
             geometry_path,
             material_path,
+            model_tag: None,
             children,
         });
     }
@@ -1180,6 +1189,7 @@ fn collect_entries_recursive(
             port_tags: String::new(),
                     geometry_path: child_geom,
                     material_path: child_mtl,
+                    model_tag: None,
                     children: grandchildren,
                 }
             } else {
@@ -1266,6 +1276,7 @@ fn collect_entries_recursive(
                     port_tags: String::new(),
                     geometry_path: ref_geom,
                     material_path: ref_mtl,
+                    model_tag: None,
                     children: grandchildren,
                 });
             } else if has_geom {
@@ -1288,6 +1299,7 @@ fn collect_entries_recursive(
                     port_tags: String::new(),
                     geometry_path: ref_geom,
                     material_path: ref_mtl,
+                    model_tag: None,
                     children: grandchildren,
                 });
             }
@@ -1335,6 +1347,7 @@ fn collect_entries_recursive(
             port_tags: String::new(),
                     geometry_path: ref_geom,
                     material_path: ref_mtl,
+                    model_tag: None,
                     children: grandchildren,
                 });
             }
