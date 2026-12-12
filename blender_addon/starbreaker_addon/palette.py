@@ -126,7 +126,10 @@ def default_palette_id(package: PackageBundle) -> str | None:
         return "palette/default"
     if package.scene.root_entity.palette_id in package.palettes:
         return package.scene.root_entity.palette_id
-    return next(iter(sorted(package.palettes.keys())), None)
+    # No tint palette of its own: the game draws the authored layer tints. The package's other palettes are
+    # sibling paints (Morningstar Helmet Icefall lists Brimstone and Ignitor); taking the first in sorted
+    # order painted the Icefall Brimstone yellow.
+    return None
 
 
 def resolved_palette_id(

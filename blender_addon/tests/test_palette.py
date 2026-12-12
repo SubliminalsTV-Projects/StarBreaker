@@ -362,5 +362,19 @@ class PaletteOverrideRoutingTests(unittest.TestCase):
         )
 
 
+class DefaultPaletteFallbackTests(unittest.TestCase):
+    def test_entity_without_a_palette_keeps_its_authored_tints(self) -> None:
+        # Morningstar Helmet Icefall: its DataCore Palette is empty, and the package lists only sibling paints
+        # (Brimstone _01_02_04, Ignitor _01_02_11). The game draws the authored tints, not the first sibling.
+        package = types.SimpleNamespace(
+            palettes={"palette/outlaw_legacy_medium_armor_helmet_01_02_04": object(),
+                      "palette/outlaw_legacy_medium_armor_helmet_01_02_11": object()},
+            scene=types.SimpleNamespace(root_entity=types.SimpleNamespace(palette_id=None)),
+        )
+        self.assertIsNone(default_palette_id(package))
+        package.scene.root_entity.palette_id = "palette/outlaw_legacy_medium_armor_helmet_01_02_11"
+        self.assertEqual(default_palette_id(package), "palette/outlaw_legacy_medium_armor_helmet_01_02_11")
+
+
 if __name__ == "__main__":
     unittest.main()
