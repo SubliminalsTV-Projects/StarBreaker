@@ -1157,6 +1157,17 @@ pub(crate) fn load_thin_film_gradient(p4k: &MappedP4k) -> Option<Vec<u8>> {
     load_engine_texture(p4k, THIN_FILM_SOURCE)
 }
 
+/// p4k path of the screen noise UIMesh's outer term samples (`grain_bayer_mul`, `n` in
+/// `OuterAlpha * n^OuterNoisePower`).
+pub(crate) const UI_NOISE_SOURCE: &str = r"Engine\EngineAssets\ScreenSpace\grain_bayer_mul.dds";
+/// Export-root path the add-on reads (`uimesh.py` `NOISE_EXPORT_PATH`).
+pub(crate) const UI_NOISE_EXPORT: &str = "Engine/EngineAssets/ScreenSpace/grain_bayer_mul.png";
+
+/// The UIMesh screen noise's top mip as a PNG, or `None` when it is absent or unreadable.
+pub(crate) fn load_ui_noise(p4k: &MappedP4k) -> Option<Vec<u8>> {
+    load_engine_texture(p4k, UI_NOISE_SOURCE)
+}
+
 /// An engine texture's top mip as a PNG tagged with its colour encoding.
 fn load_engine_texture(p4k: &MappedP4k, source: &str) -> Option<Vec<u8>> {
     let entry = p4k.entry_case_insensitive(source)?;
@@ -1539,6 +1550,23 @@ mod tests {
             println!("{}x{} channel {channel}: min {min} max {max}", image.width(), image.height());
             assert!(max > min, "channel {channel} is flat along u");
         }
+    }
+
+    /// The UIMesh screen noise decodes from the game's own p4k, its red channel not flat
+    /// (prints its size and the red range).
+    #[test]
+    #[ignore = "needs SC_DATA_P4K"]
+    fn ui_noise_decodes_from_the_p4k() {
+        let Ok(p) = std::env::var("SC_DATA_P4K") else {
+            return;
+        };
+        let p4k = MappedP4k::open(&p).expect("open SC_DATA_P4K");
+        let png = load_ui_noise(&p4k).expect("grain_bayer_mul.dds decodes");
+        let image = image::load_from_memory(&png).unwrap().to_rgba8();
+        let red: Vec<u8> = image.pixels().map(|px| px[0]).collect();
+        let (min, max) = (*red.iter().min().unwrap(), *red.iter().max().unwrap());
+        println!("{}x{} red: min {min} max {max}", image.width(), image.height());
+        assert!(max > min, "red is flat");
     }
 
     /// Chunk types of a PNG in file order.

@@ -2150,6 +2150,13 @@ pub(crate) fn write_decomposed_export(
                 insert_binary_file(&mut files, thin_film_path.to_string(), png);
             }
         }
+        // The screen noise the add-on's UIMesh averages for its outer alpha (`grain_bayer_mul`).
+        let noise_path = crate::pipeline::UI_NOISE_EXPORT;
+        if !existing_asset_paths.is_some_and(|paths| paths.contains(&noise_path.to_ascii_lowercase())) {
+            if let Some(png) = crate::pipeline::load_ui_noise(p4k) {
+                insert_binary_file(&mut files, noise_path.to_string(), png);
+            }
+        }
     }
     log::info!("[timing][decomposed] manifests: {:.2}s", phase_start.elapsed().as_secs_f32());
     log::info!("[timing][decomposed] total: {:.2}s", total_start.elapsed().as_secs_f32());

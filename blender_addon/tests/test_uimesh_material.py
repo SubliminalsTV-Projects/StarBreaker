@@ -203,15 +203,16 @@ def _load_uimesh_module() -> types.ModuleType:
 
 
 class NoiseMeanTests(unittest.TestCase):
-    def test_power_zero_leaves_the_outer_alpha_alone(self) -> None:
-        self.assertAlmostEqual(_load_uimesh_module().noise_mean(0.0), 1.0)
+    # Synthetic noise values, not the game texture's.
+    VALUES = [0.25, 0.5, 1.0]
 
-    def test_it_is_the_mean_of_n_to_the_power_over_the_noise_range(self) -> None:
+    def test_power_zero_leaves_the_outer_alpha_alone(self) -> None:
+        self.assertAlmostEqual(_load_uimesh_module().noise_mean(self.VALUES, 0.0), 1.0)
+
+    def test_it_is_the_mean_of_n_to_the_power(self) -> None:
         uimesh = _load_uimesh_module()
-        low, high, steps = 32 / 255, 224 / 255, 20000
-        for power in (1.63265, 30.0):
-            mean = sum((low + (high - low) * (i + 0.5) / steps) ** power for i in range(steps)) / steps
-            self.assertAlmostEqual(uimesh.noise_mean(power), mean, places=6)
+        self.assertAlmostEqual(uimesh.noise_mean(self.VALUES, 1.0), 1.75 / 3)
+        self.assertAlmostEqual(uimesh.noise_mean(self.VALUES, 2.0), (0.0625 + 0.25 + 1.0) / 3)
 
 
 @unittest.skipUnless(BLENDER.exists(), "needs Blender 5.1 (BLENDER_BIN or the default install)")

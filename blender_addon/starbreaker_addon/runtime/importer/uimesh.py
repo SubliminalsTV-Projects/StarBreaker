@@ -9,8 +9,8 @@ The engine draws it forward, with no depth write, as an alpha-over of an unpremu
 
 ``base`` is the material's TexSlot1 at its TexMod tiling (UV0); a material without TexSlot1 takes 1. The same
 terms as the StarWear viewer's ``uimesh.js``. ``n`` is the engine's ``grain_bayer_mul``, sampled in screen space
-and moved every frame, so a still takes its average: ``OuterAlpha * E[n^OuterNoisePower]``, with ``n`` uniform on
-[32, 224] / 255 (the texture's measured range; its histogram is flat). INFERRED: the player sees the average
+and moved every frame, so a still takes its average: ``OuterAlpha * E[n^OuterNoisePower]`` over the red channel
+of the texture the exporter writes (``NOISE_EXPORT_PATH``). INFERRED: the player sees the average
 (the engine's TAA accumulates it); the average is exact while InnerAlpha is 0, and close while either term is
 small. The Emissive color is not used. Shadow rays pass through (forward, no depth write). Back faces are
 culled unless the material is two-sided.
@@ -21,7 +21,7 @@ rotation and offset, the far-plane tint, ViewingAngle and fog.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Sequence
 
 from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
 from ..record_utils import _authored_attribute_string, _authored_attribute_triplet, _resolve_public_param_default
@@ -30,13 +30,28 @@ from .node_math import NodeMath
 UIMESH_GROUP = "StarBreaker Runtime UIMesh"
 UIMESH_SIGNATURE = "uimesh_v1"
 
-NOISE_LOW, NOISE_HIGH = 32.0 / 255.0, 224.0 / 255.0
+# Written by the exporter (crate ``pipeline::textures::UI_NOISE_EXPORT``).
+NOISE_EXPORT_PATH = "Engine/EngineAssets/ScreenSpace/grain_bayer_mul.png"
 
 
-def noise_mean(power: float) -> float:
-    """E[n^power] for n uniform on [NOISE_LOW, NOISE_HIGH]."""
-    p = max(power, 0.0) + 1.0
-    return (NOISE_HIGH ** p - NOISE_LOW ** p) / (p * (NOISE_HIGH - NOISE_LOW))
+def noise_mean(values: Sequence[float], power: float) -> float:
+    """E[n^power] over the noise texture's red values ``n`` (0..1)."""
+    p = max(power, 0.0)
+    return sum(v ** p for v in values) / len(values)
+
+
+def _noise_values(importer: Any) -> list[float] | None:
+    """The red channel of the exported screen noise (raw, 0..1), or None when the export lacks it."""
+    if not hasattr(importer, "_uimesh_noise_values"):
+        resolved = importer.package.resolve_path(NOISE_EXPORT_PATH)
+        values = None
+        if resolved is not None and resolved.is_file():
+            image = importer._load_image_for_color_space(str(resolved), is_color=False)
+            values = list(image.pixels)[0::4] or None
+        else:
+            print(f"StarBreaker: {NOISE_EXPORT_PATH} not in the export: UIMesh outer alpha drawn without its noise")
+        importer._uimesh_noise_values = values
+    return importer._uimesh_noise_values
 
 
 def _param(submaterial: Any, name: str, default: float) -> float:
@@ -106,7 +121,8 @@ def build_uimesh_material(importer: Any, material: Any, submaterial: Any, plan: 
     put("Glow", float(glow) if glow is not None else 1.0)
     put("Inner Alpha", _param(submaterial, "inneralpha", 0.0))
     outer_alpha = _param(submaterial, "outeralpha", 0.0)
-    put("Outer Alpha", outer_alpha * noise_mean(_param(submaterial, "outernoisepower", 0.0)))
+    noise = _noise_values(importer)
+    put("Outer Alpha", outer_alpha * (noise_mean(noise, _param(submaterial, "outernoisepower", 0.0)) if noise else 1.0))
     put("Inner Angle", _param(submaterial, "innerangle", 0.0))
     put("Outer Angle", _param(submaterial, "outerangle", 1.0))
     put("Gradient", _param(submaterial, "gradient", 1.0))
