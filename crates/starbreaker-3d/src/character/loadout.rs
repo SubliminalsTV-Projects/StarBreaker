@@ -103,6 +103,7 @@ pub struct Garments {
 /// port is `root_port` (see the module docs).
 pub fn resolve_garments(db: &Database, entries: &[LoadoutEntry], gender: &str, root_port: &str) -> Garments {
     let index = EntityIndex::new(db);
+    let entries = &with_default_items(entries, &|item| default_items(db, &index, item));
     // Every named item with its port path (root first) and parent item.
     type Worn<'e> = (Vec<String>, &'e LoadoutEntry, Option<&'e LoadoutEntry>);
     let mut worn: Vec<Worn> = Vec::new();
@@ -175,6 +176,66 @@ pub fn resolve_garments(db: &Database, entries: &[LoadoutEntry], gender: &str, r
     let garments = all.into_iter().filter(|(path, g)| shown(path, &g.item)).map(|(_, g)| g).collect();
     let props = props.into_iter().filter(|(path, p)| shown(path, &p.item)).map(|(_, p)| p).collect();
     Garments { garments, props, hidden_ports, stand_ins }
+}
+
+/// `entries` with every empty port filled as the engine fills it: a port of
+/// a named item that no entry is on takes its `SItemPortDef` `defaultItem`
+/// (the Deadhead helmet's mohawk on `Hair_Ext_ItemPort`, a superheavy
+/// suit's arms), and that item's own empty ports take theirs. `defaults`
+/// gives an item's `(port, default item)` pairs. An entry on a port, even
+/// one with an empty item (the character keeps its own), leaves it alone.
+pub fn with_default_items(entries: &[LoadoutEntry], defaults: &dyn Fn(&str) -> Vec<(String, String)>) -> Vec<LoadoutEntry> {
+    fn fill(entry: &LoadoutEntry, defaults: &dyn Fn(&str) -> Vec<(String, String)>, depth: usize) -> LoadoutEntry {
+        let mut children: Vec<LoadoutEntry> = entry.children.iter().map(|c| fill(c, defaults, depth + 1)).collect();
+        if !entry.item.is_empty() && !entry.stand_in && depth < MAX_DEFAULT_DEPTH {
+            for (port, item) in defaults(&entry.item) {
+                if children.iter().any(|c| c.port.eq_ignore_ascii_case(&port)) {
+                    continue;
+                }
+                let added = LoadoutEntry { port, item, children: Vec::new(), stand_in: false };
+                children.push(fill(&added, defaults, depth + 1));
+            }
+        }
+        LoadoutEntry { children, ..entry.clone() }
+    }
+    entries.iter().map(|e| fill(e, defaults, 0)).collect()
+}
+
+/// Default items nest a few levels at most (an item's default carrying its
+/// own); the bound stops a record that defaults to itself.
+const MAX_DEFAULT_DEPTH: usize = 8;
+
+/// `item`'s ports that name a `defaultItem`: `(port, entity class name)`.
+fn default_items(db: &Database, index: &EntityIndex, item: &str) -> Vec<(String, String)> {
+    use starbreaker_datacore::query::value::Value;
+    let Some(record) = index.find_record(item) else { return Vec::new() };
+    let Ok(path) = db.compile_path::<Value>(record.struct_id(), "Components[SItemPortContainerComponentParams].Ports") else {
+        return Vec::new();
+    };
+    let Ok(values) = db.query_no_references(&path, record) else { return Vec::new() };
+    fn field<'v, 'a>(v: &'v Value<'a>, name: &str) -> Option<&'v Value<'a>> {
+        match v {
+            Value::Object { fields, .. } => fields.iter().find(|(k, _)| *k == name).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+    let ports = values.iter().flat_map(|ports| match ports {
+        Value::Array(items) => items.iter().collect::<Vec<_>>(),
+        other => vec![other],
+    });
+    ports
+        .filter_map(|port| {
+            let Some(Value::String(name)) = field(port, "Name") else { return None };
+            let guid = match field(field(port, "defaultItem")?, "entityClass")? {
+                Value::Guid(guid) => *guid,
+                Value::Object { record_id: Some(guid), .. } => *guid,
+                _ => return None,
+            };
+            let default = db.record_by_id(&guid)?;
+            let full = db.resolve_string2(default.name_offset);
+            Some(((*name).to_owned(), full.rsplit('.').next().unwrap_or(full).to_owned()))
+        })
+        .collect()
 }
 
 /// The stand-in core `entry` resolved for `gender`: its `.skin` (for the
@@ -383,6 +444,47 @@ mod tests {
         assert!(pick_rigid_variant(&[v("male", "m_arms.skin")], None, "Male").is_none(), "a garment is not a prop");
         assert!(pick_rigid_variant(&[], Some(&v("", "arms.skin")), "Male").is_none(), "nor is a .skin of its own");
         assert!(pick_rigid_variant(&[], None, "Male").is_none());
+    }
+
+    fn entry(port: &str, item: &str, children: Vec<LoadoutEntry>) -> LoadoutEntry {
+        LoadoutEntry { port: port.into(), item: item.into(), children, stand_in: false }
+    }
+
+    fn defaults(item: &str) -> Vec<(String, String)> {
+        match item {
+            "helmet" => vec![("Hair_Ext_ItemPort".into(), "mohawk".into()), ("Visor".into(), "visor".into())],
+            "mohawk" => vec![("tip".into(), "tip".into())],
+            "loop" => vec![("self".into(), "loop".into())],
+            _ => Vec::new(),
+        }
+    }
+
+    /// An empty port takes its default item, and the default its own; a
+    /// port an entry is on keeps that entry, even an empty one.
+    #[test]
+    fn empty_ports_take_their_default_items() {
+        let worn = [entry("body", "", vec![entry("Armor_Helmet", "helmet", vec![entry("visor", "", vec![])])])];
+        let filled = with_default_items(&worn, &defaults);
+        let helmet = &filled[0].children[0];
+        assert_eq!(helmet.children.len(), 2, "{helmet:?}");
+        assert_eq!((helmet.children[0].port.as_str(), helmet.children[0].item.as_str()), ("visor", ""));
+        let mohawk = &helmet.children[1];
+        assert_eq!((mohawk.port.as_str(), mohawk.item.as_str()), ("Hair_Ext_ItemPort", "mohawk"));
+        assert_eq!(mohawk.children, vec![entry("tip", "tip", vec![])]);
+        assert!(filled[0].children.len() == 1, "the kept body (no item) takes no defaults");
+    }
+
+    /// A record that defaults to itself stops at the depth bound.
+    #[test]
+    fn a_self_default_is_bounded() {
+        let filled = with_default_items(&[entry("p", "loop", vec![])], &defaults);
+        let mut depth = 0;
+        let mut node = &filled[0];
+        while let Some(child) = node.children.first() {
+            node = child;
+            depth += 1;
+        }
+        assert_eq!(depth, MAX_DEFAULT_DEPTH);
     }
 
     #[test]
