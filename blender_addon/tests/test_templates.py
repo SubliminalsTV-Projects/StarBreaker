@@ -16,6 +16,7 @@ from starbreaker_addon.manifest import FeatureFlags, MaterialSidecar, PaletteRou
 from starbreaker_addon.templates import (
     active_submaterials,
     has_virtual_input,
+    illum_alpha_test,
     material_palette_channels,
     representative_textures,
     smoothness_texture_reference,
@@ -304,6 +305,21 @@ class TemplateTests(unittest.TestCase):
         mesh_decal = synthetic_submaterial("MeshDecal", tokens=["PARALLAX_OCCLUSION_MAPPING"])
         mesh_decal.raw["authored_attributes"] = [{"name": "MtlFlags", "value": "1660944544"}]
         self.assertEqual(template_plan_for_submaterial(mesh_decal).template_key, "decal_stencil")
+
+    def test_illum_alpha_test_clips_on_diffuse_alpha(self) -> None:
+        # Oracle helmet eye_reticle_glow_m: AlphaTest 0.12 cuts ring reticles out of a square card;
+        # drawn opaque, the card is a solid red box over each eye slot.
+        clipped = synthetic_submaterial("Illum")
+        clipped.raw["alpha_config"] = {"alpha_test": 0.12, "opacity": 1.0}
+        self.assertAlmostEqual(illum_alpha_test(clipped), 0.12)
+        plan = template_plan_for_submaterial(clipped)
+        self.assertTrue(plan.uses_alpha)
+        self.assertEqual(plan.blend_method, "CLIP")
+        plain = synthetic_submaterial("Illum")
+        plain.raw["alpha_config"] = {"alpha_test": 0.0, "opacity": 1.0}
+        self.assertEqual(illum_alpha_test(plain), 0.0)
+        self.assertFalse(template_plan_for_submaterial(plain).uses_alpha)
+        self.assertEqual(illum_alpha_test(synthetic_submaterial("HardSurface")), 0.0)
 
 
 if __name__ == "__main__":

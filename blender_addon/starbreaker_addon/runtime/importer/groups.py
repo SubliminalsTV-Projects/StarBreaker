@@ -1903,7 +1903,7 @@ class GroupsMixin:
     def _ensure_runtime_illum_group(self) -> bpy.types.ShaderNodeTree:
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Runtime Illum",
-            "illum_v7",
+            "illum_v8",
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
@@ -1917,7 +1917,7 @@ class GroupsMixin:
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
             "StarBreaker Runtime Illum",
-            signature="illum_v7",
+            signature="illum_v8",
             inputs=[
                 ("Primary Color", "NodeSocketColor"),
                 ("Primary Alpha", "NodeSocketFloat"),
@@ -1940,7 +1940,7 @@ class GroupsMixin:
             outputs=[("Shader", "NodeSocketShader")],
         )
         _set_group_input_default(group_input, "Instance Glow", (0.0, 0.0, 0.0, 1.0))
-        if group_tree.get("starbreaker_runtime_built_signature") == "illum_v7":
+        if group_tree.get("starbreaker_runtime_built_signature") == "illum_v8":
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
@@ -2030,7 +2030,8 @@ class GroupsMixin:
         links.new(color_mix.outputs[0], emission_color.inputs[1])
         links.new(glow_sum.outputs[0], emission_color.inputs[2])
         links.new(emission_color.outputs[0], emission.inputs["Color"])
-        emission.inputs["Strength"].default_value = 1.0
+        # The glow covers what the surface covers: a clipped or blended-away pixel emits nothing (alpha 1 when unwired).
+        links.new(alpha_mix.outputs[0], emission.inputs["Strength"])
 
         add_shader = nodes.new("ShaderNodeAddShader")
         add_shader.location = (120, -40)
@@ -2038,7 +2039,7 @@ class GroupsMixin:
         links.new(emission.outputs[0], add_shader.inputs[1])
 
         links.new(add_shader.outputs[0], group_output.inputs["Shader"])
-        group_tree["starbreaker_runtime_built_signature"] = "illum_v7"
+        group_tree["starbreaker_runtime_built_signature"] = "illum_v8"
         return group_tree
 
     def _ensure_runtime_parallax_group(

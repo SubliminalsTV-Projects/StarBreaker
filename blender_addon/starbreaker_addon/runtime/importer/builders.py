@@ -109,6 +109,7 @@ from ...palette import (
 )
 from ...templates import (
     has_virtual_input,
+    illum_alpha_test,
     material_palette_channels,
     representative_textures,
     screen_effects_apply_crt,
@@ -1949,15 +1950,26 @@ class BuildersMixin:
         primary_roughness = self._illum_roughness_socket(
             nodes, self._roughness_socket_for_layer_surface(nodes, primary_normal_ref, x=-460, y=-140), primary_terms.smoothness)
         primary_f0 = self._illum_f0_socket(nodes, self._texture_path_for_slot(submaterial, "TexSlot4"), primary_terms.specular, x=-720, y=760)
+        primary_alpha = (
+            (decal_palette.alpha if decal_palette.alpha is not None else (_output_socket(primary_color_node, "Alpha") if primary_color_node is not None else None))
+            if plan.uses_alpha
+            else None
+        )
+        alpha_test = illum_alpha_test(submaterial)
+        if primary_alpha is not None and alpha_test > 0.0:
+            # AlphaTest clips, it does not blend: a pixel is drawn whole when its alpha reaches the threshold.
+            clip = nodes.new("ShaderNodeMath")
+            clip.name = clip.label = "SB Illum AlphaTest"
+            clip.location = (-460, 360)
+            clip.operation = "GREATER_THAN"
+            links.new(primary_alpha, clip.inputs[0])
+            clip.inputs[1].default_value = alpha_test - 1e-4
+            primary_alpha = clip.outputs[0]
         primary = self._connect_layer_surface_group(
             nodes,
             links,
             base_color_socket=decal_palette.color if decal_palette.color is not None else (primary_color_node.outputs[0] if primary_color_node is not None else None),
-            base_alpha_socket=(
-                (decal_palette.alpha if decal_palette.alpha is not None else (_output_socket(primary_color_node, "Alpha") if primary_color_node is not None else None))
-                if plan.uses_alpha
-                else None
-            ),
+            base_alpha_socket=primary_alpha,
             normal_color_socket=primary_normal_node.outputs[0] if primary_normal_node is not None else None,
             roughness_socket=primary_roughness,
             detail_channels=primary_detail,

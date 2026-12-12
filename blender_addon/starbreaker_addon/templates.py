@@ -73,6 +73,21 @@ def _is_illum_pom_decal(submaterial: SubmaterialRecord) -> bool:
     return False
 
 
+def illum_alpha_test(submaterial: SubmaterialRecord) -> float:
+    """The authored ``AlphaTest`` of an Illum material, 0 when it has none.
+
+    With AlphaTest above 0 the engine clips every pixel whose TexSlot1 alpha is below it, so that alpha
+    is coverage (the Oracle helmet's eye reticles are rings cut from a square card); with AlphaTest 0 the
+    diffuse alpha is not opacity and stays unwired.
+    """
+    if submaterial.shader_family != "Illum":
+        return 0.0
+    try:
+        return max(0.0, float((submaterial.raw.get("alpha_config") or {}).get("alpha_test") or 0.0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def template_plan_for_submaterial(submaterial: SubmaterialRecord) -> MaterialTemplatePlan:
     family = submaterial.shader_family
     flags = submaterial.decoded_feature_flags
@@ -99,6 +114,8 @@ def template_plan_for_submaterial(submaterial: SubmaterialRecord) -> MaterialTem
         return MaterialTemplatePlan("effects", "Effects", "BLEND", "NONE", True, False, False, False, True, True)
     if family == "GlassPBR":
         return MaterialTemplatePlan("physical_surface", "Physical Surface", "BLEND", "HASHED", True, True, False, True, False, True)
+    if family == "Illum" and illum_alpha_test(submaterial) > 0.0:
+        return MaterialTemplatePlan("physical_surface", "Physical Surface", "CLIP", "CLIP", True, True, False, False, True, True)
     if family == "Illum":
         return MaterialTemplatePlan("physical_surface", "Physical Surface", "OPAQUE", "OPAQUE", True, True, False, False, True, False)
     return MaterialTemplatePlan("physical_surface", "Physical Surface", "OPAQUE", "OPAQUE", True, True, False, False, False, False)
