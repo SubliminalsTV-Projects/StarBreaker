@@ -145,7 +145,12 @@ pub fn resolve_garments(db: &Database, entries: &[LoadoutEntry], gender: &str, r
             continue;
         }
         // A garment must fit the wearer: the other gender's mesh does not.
-        let Some(worn) = worn_geometry(db, record, gender, &context).filter(|w| !w.other_gender) else {
+        // The port's skin helper tags pick the item's variant (`Male` > `HeadWear`).
+        let port_tags = parent
+            .and_then(|p| item_ports(db, &index, &p.item).into_iter().find(|port| port.name.eq_ignore_ascii_case(&entry.port)))
+            .map(|port| port.helper_tags)
+            .unwrap_or_default();
+        let Some(worn) = worn_geometry_on(db, record, gender, &context, &port_tags).filter(|w| !w.other_gender) else {
             match worn_prop(db, &index, entry, parent, record, gender, &context) {
                 Some(prop) => props.push((path, prop)),
                 None => eprintln!("loadout item {}: no {gender} .skin or prop on a bone port, skipped", entry.item),
@@ -205,20 +210,29 @@ pub fn with_default_items(entries: &[LoadoutEntry], defaults: &dyn Fn(&str) -> V
 /// own); the bound stops a record that defaults to itself.
 const MAX_DEFAULT_DEPTH: usize = 8;
 
-/// `item`'s ports that name a `defaultItem`: `(port, entity class name)`.
-fn default_items(db: &Database, index: &EntityIndex, item: &str) -> Vec<(String, String)> {
+/// A port of a worn item, as the garment rules read it: its `defaultItem`
+/// (entity class name) and the tags of its skin helper (`HeadWear` on the
+/// Deadhead helmet's `Hair_Ext_ItemPort`).
+struct ItemPort {
+    name: String,
+    default: Option<String>,
+    helper_tags: Vec<String>,
+}
+
+/// `item`'s ports (`SItemPortContainerComponentParams.Ports`).
+fn item_ports(db: &Database, index: &EntityIndex, item: &str) -> Vec<ItemPort> {
     use starbreaker_datacore::query::value::Value;
-    let Some(record) = index.find_record(item) else { return Vec::new() };
-    let Ok(path) = db.compile_path::<Value>(record.struct_id(), "Components[SItemPortContainerComponentParams].Ports") else {
-        return Vec::new();
-    };
-    let Ok(values) = db.query_no_references(&path, record) else { return Vec::new() };
     fn field<'v, 'a>(v: &'v Value<'a>, name: &str) -> Option<&'v Value<'a>> {
         match v {
             Value::Object { fields, .. } => fields.iter().find(|(k, _)| *k == name).map(|(_, v)| v),
             _ => None,
         }
     }
+    let Some(record) = index.find_record(item) else { return Vec::new() };
+    let Ok(path) = db.compile_path::<Value>(record.struct_id(), "Components[SItemPortContainerComponentParams].Ports") else {
+        return Vec::new();
+    };
+    let Ok(values) = db.query_no_references(&path, record) else { return Vec::new() };
     let ports = values.iter().flat_map(|ports| match ports {
         Value::Array(items) => items.iter().collect::<Vec<_>>(),
         other => vec![other],
@@ -226,16 +240,35 @@ fn default_items(db: &Database, index: &EntityIndex, item: &str) -> Vec<(String,
     ports
         .filter_map(|port| {
             let Some(Value::String(name)) = field(port, "Name") else { return None };
-            let guid = match field(field(port, "defaultItem")?, "entityClass")? {
-                Value::Guid(guid) => *guid,
-                Value::Object { record_id: Some(guid), .. } => *guid,
-                _ => return None,
+            let default = field(port, "defaultItem")
+                .and_then(|d| field(d, "entityClass"))
+                .and_then(|class| match class {
+                    Value::Guid(guid) => Some(*guid),
+                    Value::Object { record_id: Some(guid), .. } => Some(*guid),
+                    _ => None,
+                })
+                .and_then(|guid| db.record_by_id(&guid))
+                .map(|default| {
+                    let full = db.resolve_string2(default.name_offset);
+                    full.rsplit('.').next().unwrap_or(full).to_owned()
+                });
+            let helper_tags = match field(port, "AttachmentImplementation") {
+                Some(skin @ Value::Object { type_name: "SItemPortDefAttachmentImplementationSkin", .. }) => {
+                    match field(skin, "Helper").and_then(|h| field(h, "Tags")) {
+                        Some(Value::String(tags)) => tags.split_whitespace().map(str::to_owned).collect(),
+                        _ => Vec::new(),
+                    }
+                }
+                _ => Vec::new(),
             };
-            let default = db.record_by_id(&guid)?;
-            let full = db.resolve_string2(default.name_offset);
-            Some(((*name).to_owned(), full.rsplit('.').next().unwrap_or(full).to_owned()))
+            Some(ItemPort { name: (*name).to_owned(), default, helper_tags })
         })
         .collect()
+}
+
+/// `item`'s ports that name a `defaultItem`: `(port, entity class name)`.
+fn default_items(db: &Database, index: &EntityIndex, item: &str) -> Vec<(String, String)> {
+    item_ports(db, index, item).into_iter().filter_map(|p| Some((p.name, p.default?))).collect()
 }
 
 /// The stand-in core `entry` resolved for `gender`: its `.skin` (for the
@@ -316,11 +349,24 @@ pub struct WornGeometry {
 /// The variant a wearer of `gender` wears: the `.skin` of the node tagged
 /// with exactly the gender, else the other gender's, else none.
 pub fn pick_worn_variant<'v>(variants: &'v [SubGeometryVariant], gender: &str) -> Option<&'v SubGeometryVariant> {
-    let worn = |g: &str| {
-        variants.iter().find(|v| v.tag.eq_ignore_ascii_case(g) && v.geometry_path.to_ascii_lowercase().ends_with(".skin"))
+    pick_worn_variant_on(variants, gender, &[])
+}
+
+/// [`pick_worn_variant`] for an item on a port whose skin helper carries
+/// `port_tags`: the gender node's child tagged with them comes first (the
+/// Deadhead mohawk is `Male` > `HeadWear`), else the gender node's own.
+pub fn pick_worn_variant_on<'v>(variants: &'v [SubGeometryVariant], gender: &str, port_tags: &[String]) -> Option<&'v SubGeometryVariant> {
+    let worn = |tag: &str| {
+        variants.iter().find(|v| v.tag.eq_ignore_ascii_case(tag) && v.geometry_path.to_ascii_lowercase().ends_with(".skin"))
+    };
+    let tagged = |g: &str| {
+        if port_tags.is_empty() {
+            return None;
+        }
+        worn(&std::iter::once(g).chain(port_tags.iter().map(String::as_str)).collect::<Vec<_>>().join(" "))
     };
     let other = if gender.eq_ignore_ascii_case("female") { "Male" } else { "Female" };
-    worn(gender).or_else(|| worn(other))
+    tagged(gender).or_else(|| worn(gender)).or_else(|| tagged(other)).or_else(|| worn(other))
 }
 
 /// The worn mesh of `record` for `gender` ([`pick_worn_variant`]; flagged
@@ -328,8 +374,14 @@ pub fn pick_worn_variant<'v>(variants: &'v [SubGeometryVariant], gender: &str) -
 /// `materialVariants` resolved against `context` (gender + published tags),
 /// else the node's own. `None` for records that are not worn.
 pub fn worn_geometry(db: &Database, record: &Record, gender: &str, context: &[String]) -> Option<WornGeometry> {
+    worn_geometry_on(db, record, gender, context, &[])
+}
+
+/// [`worn_geometry`] on a port whose skin helper carries `port_tags`
+/// ([`pick_worn_variant_on`]).
+pub fn worn_geometry_on(db: &Database, record: &Record, gender: &str, context: &[String], port_tags: &[String]) -> Option<WornGeometry> {
     let variants = starbreaker_datacore::loadout::sub_geometry_variants(db, record);
-    Some(variant_geometry(db, record, pick_worn_variant(&variants, gender)?, gender, context))
+    Some(variant_geometry(db, record, pick_worn_variant_on(&variants, gender, port_tags)?, gender, context))
 }
 
 /// The variant a rigid prop (worn on a bone, not skinned) is worn as by a
@@ -380,7 +432,8 @@ fn variant_geometry(db: &Database, record: &Record, variant: &SubGeometryVariant
     WornGeometry {
         geometry: variant.geometry_path.clone(),
         material,
-        other_gender: !variant.tag.eq_ignore_ascii_case(gender),
+        // A port-tagged child (`male headwear`) is still the gender's own.
+        other_gender: !variant.tag.split_whitespace().next().is_some_and(|g| g.eq_ignore_ascii_case(gender)),
         wear: variant.wear,
     }
 }
@@ -485,6 +538,18 @@ mod tests {
             depth += 1;
         }
         assert_eq!(depth, MAX_DEFAULT_DEPTH);
+    }
+
+    /// On a port whose helper is tagged `HeadWear`, the gender node's
+    /// `HeadWear` child is worn; elsewhere the gender node's own mesh.
+    #[test]
+    fn port_helper_tags_pick_the_tagged_child() {
+        let variants = [v("female headwear", "f_hair.skin"), v("male", "m_plain.skin"), v("male headwear", "m_hair.skin")];
+        let headwear = ["HeadWear".to_owned()];
+        assert_eq!(pick_worn_variant_on(&variants, "Male", &headwear).unwrap().geometry_path, "m_hair.skin");
+        assert_eq!(pick_worn_variant_on(&variants, "Female", &headwear).unwrap().geometry_path, "f_hair.skin");
+        assert_eq!(pick_worn_variant(&variants, "Male").unwrap().geometry_path, "m_plain.skin");
+        assert_eq!(pick_worn_variant_on(&[v("male", "m_plain.skin")], "Male", &headwear).unwrap().geometry_path, "m_plain.skin");
     }
 
     #[test]
