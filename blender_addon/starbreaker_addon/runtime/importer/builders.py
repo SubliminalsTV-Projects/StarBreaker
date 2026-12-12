@@ -35,6 +35,7 @@ from .linked_glow import link_instance_glow, takes_linked_glow
 from .layer_blend_decals import apply_layer_blend_decals
 from .layer_blend_wear import WEAR_LABEL, layer_wear_alphas, stacked_wear
 from .glass_pbr import build_glass_pbr_material
+from .uimesh import build_uimesh_material
 from .layer_blend_cloth import _blend_channels as layer_blend_channels
 from .layer_blend_retro import apply_layer_blend_retro
 
@@ -780,6 +781,8 @@ class BuildersMixin:
         elif submaterial.shader_family == "GlassPBR":
             self._build_glass_material(material, submaterial, palette, plan)
             surface_mode = SURFACE_SHADER_MODE_GLASS
+        elif submaterial.shader_family == "UIMesh" and plan.template_key == "effects":
+            build_uimesh_material(self, material, submaterial, plan)
         else:
             group_contract = None if plan.template_key == "layered_wear" else self._group_contract_for_submaterial(submaterial)
             if plan.template_key == "screen_hud":
