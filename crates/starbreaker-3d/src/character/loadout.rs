@@ -299,7 +299,14 @@ pub fn rigid_geometry(index: &EntityIndex, record: &Record, gender: &str, contex
         deformer_type: String::new(),
         wear: None,
     });
-    Some(variant_geometry(db, record, pick_rigid_variant(&variants, own.as_ref(), gender)?, gender, context))
+    let mut worn = variant_geometry(db, record, pick_rigid_variant(&variants, own.as_ref(), gender)?, gender, context);
+    // A gender node that names no material of its own wears the item's, not
+    // its geometry's default (`clda_env_heavy_backpack_01_01_expo`: the Male
+    // node has none, so the `.cdf`'s `01_01_01` would show).
+    if worn.material.is_empty() {
+        worn.material = own.map(|o| o.material_path).unwrap_or_default();
+    }
+    Some(worn)
 }
 
 /// `variant`'s geometry with the item's `materialVariants` material resolved
