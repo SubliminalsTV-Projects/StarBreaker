@@ -299,6 +299,22 @@ pub(crate) fn query_tint_palette(db: &Database, record: &Record) -> Option<mtl::
     query_tint_from_record(db, palette_record, Some(short_name))
 }
 
+/// The palette a loose item is seen with. The game draws an item through its
+/// tagged variants (`heldEntity` in hand, the wearer's gender when worn), so
+/// where the `heldEntity` variant's colours differ from the top-level palette
+/// the variant's are the item's: the BUL-H4 Snow Camo helmet keeps the plain
+/// helmet's palette at the top level but its own in every variant.
+pub(crate) fn query_entity_palette(db: &Database, record: &Record) -> Option<mtl::TintPalette> {
+    let top = query_tint_palette(db, record)?;
+    match query_geometry_variant_palette(db, record, "heldEntity") {
+        Some(mut held) if (held.primary, held.secondary, held.tertiary) != (top.primary, top.secondary, top.tertiary) => {
+            held.source_name = top.source_name;
+            Some(held)
+        }
+        _ => Some(top),
+    }
+}
+
 pub(crate) fn query_related_tint_palettes(
     db: &Database,
     record: &Record,
@@ -784,6 +800,26 @@ mod tests {
         let a = palette_of("clda_env_heavy_backpack_01_02_01").expect("variant 01 has a palette");
         let b = palette_of("clda_env_heavy_backpack_01_02_04").expect("variant 04 has a palette");
         assert_ne!(a.primary, b.primary);
+    }
+
+    #[test]
+    fn a_loose_item_takes_its_held_variant_palette() {
+        let Some(dcb) = crate::test_p4k::read(r"Data\Game2.dcb") else { return };
+        let db = Database::from_bytes(&dcb).expect("Game2.dcb parses");
+        let entity = db.struct_id("EntityClassDefinition").expect("entity struct");
+        let palette_of = |name: &str| {
+            let record = db
+                .records_of_type(entity)
+                .find(|r| db.resolve_string2(r.name_offset).rsplit('.').next() == Some(name))
+                .unwrap_or_else(|| panic!("{name} moved"));
+            query_entity_palette(&db, record).expect("has a palette")
+        };
+        // Snow Camo: light blue-white (213,231,239), not the plain helmet's gray (91,91,91) left at the top level.
+        let snow = palette_of("cds_combat_superheavy_helmet_01_03_01");
+        assert!((snow.primary[0] - srgb_to_linear(213.0 / 255.0)).abs() < 1e-4, "{:?}", snow.primary);
+        assert_eq!(snow.source_name.as_deref(), Some("cds_combat_superheavy_helmet_01_03_01"));
+        let plain = palette_of("cds_combat_superheavy_helmet_01_01_01");
+        assert!((plain.primary[0] - srgb_to_linear(91.0 / 255.0)).abs() < 1e-4, "{:?}", plain.primary);
     }
 
     #[test]
