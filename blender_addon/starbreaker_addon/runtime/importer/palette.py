@@ -278,7 +278,12 @@ class PaletteMixin:
             }
             expected_inputs = {"Image", "Decal Red Tint", "Decal Green Tint", "Decal Blue Tint"}
             expected_outputs = {"Color", "Alpha"}
-            has_map_range = any(node.bl_idname == "ShaderNodeMapRange" for node in group.nodes)
+            # a FLOAT map range turns the image to its luminance (red 0.21, green 0.72): the
+            # channels and the alpha both need the vector one, so a group built with it is rebuilt
+            has_map_range = any(
+                node.bl_idname == "ShaderNodeMapRange" and getattr(node, "data_type", "") == "FLOAT_VECTOR"
+                for node in group.nodes
+            )
             channel_mix_nodes = [
                 node
                 for node in group.nodes
@@ -320,20 +325,23 @@ class PaletteMixin:
         if hasattr(separate_rgb, "mode"):
             separate_rgb.mode = "RGB"
 
+        # Clamp the image per channel. A FLOAT map range reads a color as its luminance, so every
+        # channel and the alpha came out as one gray: the M50's red-channel livery swirl got alpha
+        # 0.21 and was cut away, its white / black / palette channel colors lost.
         map_range = group.nodes.new("ShaderNodeMapRange")
         map_range.location = (-360, 380)
-        if hasattr(map_range, "data_type"):
-            map_range.data_type = "FLOAT"
-        if hasattr(map_range, "clamp"):
-            map_range.clamp = True
-        group.links.new(group_input.outputs["Image"], map_range.inputs["Value"])
-        group.links.new(map_range.outputs["Result"], separate_rgb.inputs[0])
+        map_range.data_type = "FLOAT_VECTOR"
+        map_range.clamp = True
+        map_in = next(i for i in map_range.inputs if i.name == "Vector" and i.enabled)
+        map_out = next(o for o in map_range.outputs if o.name == "Vector" and o.enabled)
+        group.links.new(group_input.outputs["Image"], map_in)
+        group.links.new(map_out, separate_rgb.inputs[0])
 
         separate_hsv = group.nodes.new("ShaderNodeSeparateColor")
         separate_hsv.location = (460, 60)
         if hasattr(separate_hsv, "mode"):
             separate_hsv.mode = "HSV"
-        group.links.new(map_range.outputs["Result"], separate_hsv.inputs[0])
+        group.links.new(map_out, separate_hsv.inputs[0])
 
         red_mix = group.nodes.new("ShaderNodeMix")
         red_mix.label = "Red Mix"

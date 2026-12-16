@@ -204,6 +204,18 @@ class LayersMixin:
         metallic_value = finish["metallic"]
         specular_color = finish["specular_color"]
         specular_value = finish["specular_value"]
+        # The engine has no metallic term: a palette-routed layer whose palette tints its reflectance takes its F0
+        # from the palette finish. The exporter's metal guess comes from the layer's own specular, so where the
+        # palette F0 is a dielectric's the layer is paint, not metal (the M50's metalic_car_paint, specular 0.35,
+        # under the orig_m50 palette's 0.04: red paint in the game, gray chrome here)
+        palette_f0 = (
+            palette_finish_specular(palette, layer_channel_name)
+            if layer_channel_name is not None and finish["palette_tints_reflectance"]
+            else None
+        )
+        if metallic_value >= 0.5 and palette_f0 is not None and max(palette_f0) <= 0.25:
+            metallic_value = 0.0
+            specular_value = 0.0
         return self._connect_layer_surface_group(
             nodes,
             links,
