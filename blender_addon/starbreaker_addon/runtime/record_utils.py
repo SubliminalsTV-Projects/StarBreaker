@@ -180,6 +180,10 @@ def _uses_vertex_color_tint(submaterial: SubmaterialRecord) -> bool:
     # Virtual tint-palette stencil decals carry their tint from the palette
     # decal source, so applying mesh vertex colors here double-tints/blue-shifts.
     string_gen_mask = (_authored_attribute_string(submaterial, "StringGenMask") or "").upper()
+    # VERTDATA: the mesh's vertex colors carry data (on ships, each corner's place on the decal sheet),
+    # not a tint. Multiplied in, the M60's logo came out cyan and its wheel-rim tile decal magenta.
+    if "VERTDATA" in string_gen_mask:
+        return False
     has_stencil_semantics = (
         "STENCIL_MAP" in string_gen_mask
         or submaterial.decoded_feature_flags.has_stencil_map

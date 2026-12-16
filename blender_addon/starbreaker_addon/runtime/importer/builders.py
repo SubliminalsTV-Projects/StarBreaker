@@ -1808,6 +1808,17 @@ class BuildersMixin:
             self._link_group_input(links, secondary.specular_tint, shader_group, "Secondary Specular Tint")
             self._link_group_input(links, secondary.metallic, shader_group, "Secondary Metallic")
             self._link_group_input(links, secondary.normal, shader_group, "Secondary Normal")
+        else:
+            # No wear layer: wear has nothing to reveal, so the "secondary" is the primary itself.
+            # Left at the group's white default, the wear map whitened single-layer materials
+            # (the M60's Tyre_Rubber baked near white where the game shows black rubber).
+            self._link_group_input(links, primary.color, shader_group, "Secondary Color")
+            self._link_group_input(links, primary.alpha, shader_group, "Secondary Alpha")
+            self._link_group_input(links, primary.roughness, shader_group, "Secondary Roughness")
+            self._link_group_input(links, primary.specular, shader_group, "Secondary Specular")
+            self._link_group_input(links, primary.specular_tint, shader_group, "Secondary Specular Tint")
+            self._link_group_input(links, primary.metallic, shader_group, "Secondary Metallic")
+            self._link_group_input(links, primary.normal, shader_group, "Secondary Normal")
         self._link_group_input(links, wear_factor, shader_group, "Wear Factor")
         self._link_group_input(links, damage_factor, shader_group, "Damage Factor")
         self._link_group_input(links, stencil.color, shader_group, "Stencil Color")
