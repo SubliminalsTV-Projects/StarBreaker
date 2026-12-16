@@ -190,6 +190,11 @@ def _uses_vertex_color_tint(submaterial: SubmaterialRecord) -> bool:
     )
     if _uses_virtual_tint_palette_decal(submaterial) and has_stencil_semantics:
         return False
+    # The same holds for a stencil decal that names its logo directly (TexSlot7 role `stencil`):
+    # the M60's Decal_Emblem_Stencil logo came out cyan where the game shows it white.
+    direct_stencil = _submaterial_texture_reference(submaterial, slots=("TexSlot7",), roles=("stencil",))
+    if direct_stencil is not None and has_stencil_semantics:
+        return False
     return True
 
 

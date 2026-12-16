@@ -3712,6 +3712,13 @@ fn slot_source_path(p4k: Option<&MappedP4k>, binding: &SemanticTextureBinding) -
     }
 }
 
+/// `dir/name.tif` -> `dir/name_stencil.tif`, unless the name already ends in `_stencil`.
+fn stencil_variant(source_path: &str) -> Option<String> {
+    let dot = source_path.rfind('.').filter(|&i| i > source_path.rfind(['/', '\\']).map_or(0, |s| s + 1))?;
+    let (stem, ext) = source_path.split_at(dot);
+    (!stem.to_ascii_lowercase().ends_with("_stencil")).then(|| format!("{stem}_stencil{ext}"))
+}
+
 fn export_texture_asset(
     files: &mut OutputFiles,
     p4k: &MappedP4k,
@@ -3894,17 +3901,22 @@ fn finalize_palette_records(
         let Some(source_path) = record.palette.decal_texture.as_deref() else {
             continue;
         };
-        record.decal_texture_export_path = export_texture_asset(
-            files,
-            p4k,
-            png_cache,
-            texture_cache,
-            source_path,
-            TextureFlavor::Generic,
-            texture_mip,
-            existing_asset_paths,
-            texture_container,
-        );
+        // A palette can name its decal by the authored source (`orig_m60_decal_logo.tif`) while the
+        // p4k only ships the stencil build of it (`orig_m60_decal_logo_stencil.dds`); try that too.
+        let candidates = [Some(source_path.to_string()), stencil_variant(source_path)];
+        record.decal_texture_export_path = candidates.iter().flatten().find_map(|path| {
+            export_texture_asset(
+                files,
+                p4k,
+                png_cache,
+                texture_cache,
+                path,
+                TextureFlavor::Generic,
+                texture_mip,
+                existing_asset_paths,
+                texture_container,
+            )
+        });
     }
 }
 
@@ -7293,6 +7305,16 @@ mod tests {
 
     /// A stencil decal (a maker logo) takes its image from the entity palette's decal texture
     /// through the virtual `$TintPaletteDecal` slot, so it has no texture file of its own.
+    #[test]
+    fn stencil_variant_appends_before_the_extension() {
+        assert_eq!(
+            stencil_variant("Objects/x/orig_m60_decal_logo.tif").as_deref(),
+            Some("Objects/x/orig_m60_decal_logo_stencil.tif")
+        );
+        assert_eq!(stencil_variant("Objects/x/logo_a_stencil.tif"), None);
+        assert_eq!(stencil_variant("Objects/x.y/noext"), None);
+    }
+
     fn palette_stencil_decal(slots: Vec<mtl::TextureSlotBinding>) -> SubMaterial {
         let mut material = sample_submaterial();
         material.name = "stencil_decal".into();
