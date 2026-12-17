@@ -891,6 +891,12 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
         package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
     package_root[PROP_PALETTE_ID] = palette_id
     _show_finish_parts(package, package_root, palette_id)
+    # the rebuild gives each object its materials afresh, so the engine-glow override material (the thruster faces the
+    # engine-glow control drives) went back to the thruster material, as the palette path above re-applies it
+    if engine_glow_control_enabled(package_root):
+        apply_engine_glow_to_package_root(package_root, engine_glow_strength(package_root))
+    if shared_glow_control_enabled(package_root):
+        apply_shared_glow_to_package_root(package_root, shared_glow_strength(package_root))
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
     return applied
