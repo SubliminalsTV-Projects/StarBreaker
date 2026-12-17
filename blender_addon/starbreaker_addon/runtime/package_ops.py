@@ -1401,6 +1401,9 @@ def _engine_glow_targets(package_root: bpy.types.Object) -> dict[tuple[str, str]
     if not isinstance(targets, list):
         return {}
     by_instance_and_sidecar: dict[tuple[str, str], set[int]] = {}
+    # a paint variant swaps the exterior .mtl for its own copy, whose submaterials keep the order of the one the
+    # control names, so its thruster submaterial is the same index in the paint's sidecar
+    paint_sidecar = _normalize_material_sidecar_path(_string_prop(package_root, PROP_PAINT_VARIANT_SIDECAR))
     for target in targets:
         if not isinstance(target, dict):
             continue
@@ -1416,6 +1419,8 @@ def _engine_glow_targets(package_root: bpy.types.Object) -> dict[tuple[str, str]
             continue
         key = (mesh_asset, sidecar_key)
         by_instance_and_sidecar.setdefault(key, set()).add(source_index)
+        if paint_sidecar is not None:
+            by_instance_and_sidecar.setdefault((mesh_asset, paint_sidecar), set()).add(source_index)
     return by_instance_and_sidecar
 
 
